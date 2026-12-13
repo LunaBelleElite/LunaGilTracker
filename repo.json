@@ -1,0 +1,29 @@
+[
+  {
+    "Author": "LunaBelleElite",
+    "Name": "Luna Gil Tracker",
+    "InternalName": "LunaGilTracker",
+    "AssemblyVersion": "1.0.0.0",
+    "Description": "Price history, a sale watch list and a gil ledger for the market board. Data provided by Universalis.",
+    "Punchline": "Price history, a sale watch list and a gil ledger for the market board.",
+    "Tags": [
+      "market",
+      "universalis",
+      "gil",
+      "prices"
+    ],
+    "ApplicableVersion": "any",
+    "DalamudApiLevel": 15,
+    "LoadPriority": 0,
+    "AcceptsFeedback": true,
+    "RepoUrl": "https://github.com/LunaBelleElite/LunaGilTracker",
+    "IsHide": false,
+    "IsTestingExclusive": false,
+    "DownloadCount": 0,
+    "LastUpdate": 1797122939,
+    "Changelog": "- First public release.\n- A price watch list with target prices, checked when you press the button.\n- A gil tracker and ledger for what you make and spend, including crafts and retainer sales.",
+    "DownloadLinkInstall": "https://github.com/LunaBelleElite/LunaGilTracker/releases/download/ver-1.0.0.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/LunaBelleElite/LunaGilTracker/releases/download/ver-1.0.0.0/latest.zip",
+    "DownloadLinkTesting": "https://github.com/LunaBelleElite/LunaGilTracker/releases/download/ver-1.0.0.0/latest.zip"
+  }
+]
