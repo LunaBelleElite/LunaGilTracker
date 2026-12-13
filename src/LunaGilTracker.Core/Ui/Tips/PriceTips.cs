@@ -5,15 +5,11 @@ public static class PriceTips
 {
     /// <summary>The Check prices button.</summary>
     public const string CheckPrices =
-        "Looks up current market prices for everything on your list. If that would send more requests than your limit, you are asked first.";
+        "Looks up current prices for your list. Items checked in the last 15 minutes are skipped. You are asked first if it needs more requests than your limit.";
 
     /// <summary>The Cancel button shown during a check.</summary>
     public const string Cancel =
         "Stops the check that is running. Items already checked keep their new prices.";
-
-    /// <summary>The Force checkbox beside the Check prices button (moved here from the window 2026-12-12, same claim).</summary>
-    public const string Force =
-        "Re-checks every item, even ones checked within the last hour.";
 
     /// <summary>The Settings button.</summary>
     public const string Settings =
@@ -57,11 +53,11 @@ public static class PriceTips
 
     /// <summary>The Current lowest column header.</summary>
     public const string HeaderCurrent =
-        "The cheapest price per unit at your last check, in gil. It says so when the price was seen in game.";
+        "Lowest price per unit when last looked up, or a dash. Says if seen in game. NQ/HQ rows show the cheaper quality, skipping a stale one if the other is fresh.";
 
     /// <summary>The Typical column header.</summary>
     public const string HeaderTypical =
-        "A usual price for this item: the middle of its daily prices over the days set in settings, not counting today. A dash means too few days are stored yet.";
+        "The shown quality's usual price: the middle of daily prices over the days set in settings, not today. Dash: too few days, or no price to compare.";
 
     /// <summary>The Flag column header.</summary>
     public const string HeaderFlag =
@@ -75,9 +71,17 @@ public static class PriceTips
     public const string HeaderLastChecked =
         "How long ago this item's prices were last looked up.";
 
+    /// <summary>The Last sale column header of the watch list.</summary>
+    public const string HeaderLastSale = 
+        "The newest stored sale on the item's world: price per unit in gil, and how long ago. A dash: none on file, or the entry does not watch one world.";
+
+    /// <summary>The Sales/day column header of the watch list.</summary>
+    public const string HeaderSalesPerDay = 
+        "Sales a day (not units), last 30 full days, or just those downloaded. NQ/HQ adds both. A dash: nothing downloaded, or not one world. Can read low if cut short.";
+
     /// <summary>The Check now row menu entry.</summary>
     public const string MenuCheckNow =
-        "Checks only this item, even if it was checked recently.";
+        "Checks only this item. Nothing is sent if it was checked in the last 15 minutes.";
 
     /// <summary>The Edit target row menu entry.</summary>
     public const string MenuEditTarget =

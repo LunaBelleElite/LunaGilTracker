@@ -26,6 +26,18 @@ public sealed class NewestStampIndex
         }
     }
 
+    /// <summary>The newest stamp of one scope and item.</summary>
+    /// <param name="scope">The scope.</param>
+    /// <param name="itemId">The item.</param>
+    /// <returns>The stamp, or null.</returns>
+    public DateTimeOffset? Find(MarketScope scope, uint itemId)
+    {
+        lock (_gate)
+        {
+            return _newest.TryGetValue((scope, itemId), out var at) ? at : null;
+        }
+    }
+
     /// <summary>Considers one history line; only Universalis snapshots count.</summary>
     /// <param name="line">The line just read or written.</param>
     public void Add(HistoryLine line)

@@ -24,7 +24,12 @@ public static class HistoryParser
         ParseCounted(body, scopeName, requested, expectedItemId).Fetch;
 
     /// <summary>Parses a body and also reports how many entries the body held (unreadable ones included).</summary>
-    internal static (HistoryFetch Fetch, int RawEntryCount) ParseCounted(string body, string scopeName, int requested, uint? expectedItemId)
+    internal static (HistoryFetch Fetch, int RawEntryCount) ParseCounted(string body, string scopeName, int requested, uint? expectedItemId) =>
+        ParseCounted(body, scopeName, requested, expectedItemId, out _);
+
+    /// <summary>As above, and also reports how many entries were readable but skipped for a negative price.</summary>
+    internal static (HistoryFetch Fetch, int RawEntryCount) ParseCounted(
+        string body, string scopeName, int requested, uint? expectedItemId, out int negativeCount)
     {
         if (string.IsNullOrWhiteSpace(body))
         {
@@ -78,10 +83,20 @@ public static class HistoryParser
 
             var sales = new List<HistorySale>();
             var raw = 0;
+            negativeCount = 0;
             foreach (var e in entries.EnumerateArray())
             {
                 raw++;
-                if (TryReadEntry(e, rootWorld, out var sale))
+                if (!TryReadEntry(e, rootWorld, out var sale))
+                {
+                    continue;
+                }
+
+                if (sale.UnitPrice < 0)
+                {
+                    negativeCount++;
+                }
+                else
                 {
                     sales.Add(sale);
                 }

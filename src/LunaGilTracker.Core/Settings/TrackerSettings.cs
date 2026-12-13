@@ -46,9 +46,6 @@ public sealed class TrackerSettings
     /// <summary>Days of daily rollups kept; 0 means forever.</summary>
     public int RollupKeepDays { get; set; }
 
-    /// <summary>Minutes a Universalis snapshot satisfies the per-item cache.</summary>
-    public int CacheWindowMinutes { get; set; } = 60;
-
     /// <summary>Seconds within which in-game capture events for the same key are merged.</summary>
     public int CaptureCoalesceSeconds { get; set; } = 10;
 
@@ -91,6 +88,15 @@ public sealed class TrackerSettings
     /// <summary>How far a check looks for other worlds: the home region, or every data center Data Center Travel reaches.</summary>
     public TravelReachKind ReachKind { get; set; } = TravelReachKind.CrossDataCenter;
 
+    /// <summary>Whether a price alert writes a line in chat.</summary>
+    public bool AlertChatLine { get; set; } = true;
+
+    /// <summary>Whether a price alert shows a banner in the middle of the screen.</summary>
+    public bool AlertToast { get; set; } = true;
+
+    /// <summary>Whether a price alert plays a game chat sound.</summary>
+    public bool AlertSound { get; set; } = true;
+
     /// <summary>Builds the immutable past-sales and cross-world settings the backfill services consume.</summary>
     /// <returns>The settings. Call after <see cref="SettingsRepair.Repair(TrackerSettings?)"/>.</returns>
     public BackfillSettings ToBackfillSettings() => new()
@@ -115,7 +121,6 @@ public sealed class TrackerSettings
         SuppressOnThinSales = SuppressOnThinSales,
         FullResolutionDays = FullResolutionDays,
         RollupKeepDays = RollupKeepDays,
-        CacheWindow = TimeSpan.FromMinutes(CacheWindowMinutes),
         CaptureCoalesce = TimeSpan.FromSeconds(CaptureCoalesceSeconds),
         CaptureReplace = TimeSpan.FromMinutes(CaptureReplaceMinutes),
         OnlyRecordWatched = OnlyRecordWatched,

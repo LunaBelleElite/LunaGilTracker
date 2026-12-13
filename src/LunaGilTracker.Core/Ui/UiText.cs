@@ -61,6 +61,20 @@ public static class UiText
     public static string GilText(long? value)
         => value is null ? Dash : value.Value.ToString("N0", CultureInfo.InvariantCulture);
 
+    /// <summary>The Last sale column.</summary>
+    /// <param name="price">The unit price, or null.</param>
+    /// <param name="at">When it sold, or null when unknown.</param>
+    /// <param name="now">Now.</param>
+    /// <returns>The text.</returns>
+    public static string LastSaleText(long? price, DateTimeOffset? at, DateTimeOffset now)
+        => price is null || at is null ? GilText(price) : GilText(price) + " (" + AgoText(now - at.Value) + ")";
+
+    /// <summary>The Sales/day column.</summary>
+    /// <param name="rate">Sales per day, or null.</param>
+    /// <returns>The text.</returns>
+    public static string SalesPerDayText(double? rate)
+        => rate is null ? Dash : rate.Value.ToString("0.##", CultureInfo.InvariantCulture);
+
     /// <summary>The full sentence for one reason a flag fired.</summary>
     /// <param name="flag">The flag.</param>
     /// <param name="reason">Which of its reasons to word.</param>
@@ -122,30 +136,60 @@ public static class UiText
     public static string TypicalTooltip(int daysFound, int daysRequired)
         => "needs " + Num(daysRequired) + (daysRequired == 1 ? " day" : " days") + " of history, has " + Num(daysFound);
 
-    /// <summary>The Current lowest column: the price, with "(in game, world)" when it came from a capture.</summary>
+    /// <summary>
+    /// The Current lowest column: the price, with "(in game, world)" when it came from a capture, and the quality first in
+    /// those brackets when one is given.
+    /// </summary>
     /// <param name="price">The price, or null.</param>
     /// <param name="inGame">True when the price came from an in-game capture.</param>
     /// <param name="world">The world the capture was seen on.</param>
+    /// <param name="quality">The price's quality, to label an NQ/HQ row; null for no label.</param>
     /// <returns>The text.</returns>
-    public static string CurrentText(long? price, bool inGame, string? world)
+    public static string CurrentText(long? price, bool inGame, string? world, Quality? quality = null)
     {
         if (price is null)
         {
             return Dash;
         }
 
-        return inGame ? GilText(price) + " (in game, " + world + ")" : GilText(price);
+        var notes = new List<string>();
+        if (quality is { } q)
+        {
+            notes.Add(QualityText(q));
+        }
+
+        if (inGame)
+        {
+            notes.Add("in game, " + world);
+        }
+
+        return notes.Count == 0 ? GilText(price) : GilText(price) + " (" + string.Join(", ", notes) + ")";
     }
+
+    /// <summary>The history window's "captured" line. An NQ/HQ entry names the price, so it can be matched to the list.</summary>
+    /// <param name="quality">The entry's quality.</param>
+    /// <param name="latest">The price the list shows for the entry.</param>
+    /// <param name="now">Now.</param>
+    /// <returns>The text.</returns>
+    public static string CapturedLine(WatchQuality quality, LatestPrice latest, DateTimeOffset now)
+    {
+        var lead = quality == WatchQuality.Either
+            ? "Price in the list, " + GilText(latest.MinListing) + " (" + QualityText(latest.Key.Quality) + "), captured "
+            : "Newest stored price captured ";
+        return lead + AgoText(now - latest.CapturedAt);
+    }
+
+    private static string QualityText(Quality quality) => quality == Quality.Hq ? "HQ" : "NQ";
 
     /// <summary>The line above the table.</summary>
     /// <param name="itemsToCheck">Items that would be fetched.</param>
     /// <param name="requests">Requests that would be sent.</param>
     /// <param name="checkedInLastHour">Items skipped because they are fresh.</param>
-    /// <returns>The text, for example "12 items to check (1 request), 40 checked in the last hour".</returns>
+    /// <returns>The text, for example "12 items to check (1 request), 40 checked in the last 15 minutes".</returns>
     public static string SummaryLine(int itemsToCheck, int requests, int checkedInLastHour)
         => Num(itemsToCheck) + (itemsToCheck == 1 ? " item" : " items") + " to check ("
            + Num(requests) + (requests == 1 ? " request" : " requests") + "), "
-           + Num(checkedInLastHour) + " checked in the last hour";
+           + Num(checkedInLastHour) + " checked in the last 15 minutes";
 
     /// <summary>The summary line for a plan (the forced plan gives the forced count).</summary>
     /// <param name="plan">The plan.</param>
@@ -203,21 +247,70 @@ public static class UiText
     // ---- v0.3 (design-v0.3 D2, D6, D7, D8) ----
 
     /// <summary>Shown when the market data service stayed busy and the rest of a check was not sent.</summary>
-    public const string BusyStopText = "The market data service is busy, so the check stopped early. Listings and past sales were not sent.";
+    public const string BusyStopText = "The market data service is busy, so the check stopped early. Listings and past sales were not sent. Press Check again in 15 minutes to include them.";
+
+    /// <summary>Shown while a cross-world entry waits for the list of data centers.</summary>
+    public const string OtherWorldsLaterText = "Other worlds can be included when you check again in 15 minutes.";
 
     /// <summary>Shown when no world the player can reach matched a market data service data center.</summary>
     public const string UnmatchedWorldsText = "Couldn't match your worlds to the market data service's data centers.";
+
+    /// <summary>When items skipped as recently checked can be checked again.</summary>
+    /// <param name="fresh">The skipped pairs.</param>
+    /// <returns>The sentence, empty when nothing was skipped.</returns>
+    public static string RecheckWhenText(IReadOnlyList<FreshItem> fresh)
+    {
+        if (fresh.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        return "Skipped items can be checked again " + WaitText(fresh) + ".";
+    }
+
+    /// <summary>What to say about items skipped as recently checked.</summary>
+    /// <param name="fresh">The skipped pairs.</param>
+    /// <param name="nothingSent">True when the check asked for nothing at all.</param>
+    /// <param name="countAlreadySaid">True when the result line already gives the number skipped.</param>
+    /// <returns>The sentences, empty when nothing was skipped.</returns>
+    public static string SkippedText(IReadOnlyList<FreshItem> fresh, bool nothingSent, bool countAlreadySaid)
+    {
+        var n = fresh.Select(f => f.ItemId).Distinct().Count();
+        if (n == 0)
+        {
+            return string.Empty;
+        }
+
+        if (!nothingSent && countAlreadySaid)
+        {
+            return RecheckWhenText(fresh);
+        }
+
+        var why = nothingSent
+            ? "Nothing was sent: " + (n == 1 ? "this item was" : "all " + Num(n) + " items were") + " checked less than 15 minutes ago."
+            : Counted(n, "item was", "items were") + " checked in the last 15 minutes and " + (n == 1 ? "was" : "were") + " skipped.";
+        return why + (n == 1 ? " It" : " They") + " can be checked again " + WaitText(fresh) + ".";
+    }
+
+    // "in 7 min" or "in 7 to 12 min": what is left of each wait, rounded up so it never promises too early.
+    private static string WaitText(IReadOnlyList<FreshItem> fresh)
+    {
+        var minutes = fresh.Select(f => Math.Max(1, (int)Math.Ceiling((Cache.CacheEvaluator.CacheWindow - f.Age).TotalMinutes))).ToList();
+        return minutes.Min() == minutes.Max()
+            ? "in " + Num(minutes.Min()) + " min"
+            : "in " + Num(minutes.Min()) + " to " + Num(minutes.Max()) + " min";
+    }
 
     /// <summary>The label of the button that cancels an over-ceiling confirmation.</summary>
     public const string OverCeilingCancelLabel = "Cancel";
 
     /// <summary>The result-line sentence shown when the data-center list arrived during a check but including other worlds would have gone over the request limit.</summary>
-    public const string CrossWorldDeferredText = "Other worlds were left out: including them would go over your request limit. Press Check again to include them.";
+    public const string CrossWorldDeferredText = "Other worlds were left out: including them would go over your request limit. Press Check again in 15 minutes to include them.";
 
     /// <summary>
     /// The limiter summary line with its breakdown, for example
-    /// "20 items to check: 148 requests (1 price, 7 listings, 140 past sales). 12 checked in the last hour.".
-    /// Zero parts are left out of the brackets; with none left the brackets go too. The "checked in the last hour"
+    /// "20 items to check: 148 requests (1 price, 7 listings, 140 past sales). 12 checked in the last 15 minutes.".
+    /// Zero parts are left out of the brackets; with none left the brackets go too. The "checked in the last 15 minutes"
     /// sentence is left out when that count is 0. The optional <c>dataCenterListRequests</c> part comes after the price part.
     /// </summary>
     /// <param name="items">Items to check.</param>
@@ -251,11 +344,11 @@ public static class UiText
             parts.Add(Counted(pastSalesRequests, "past sale", "past sales"));
         }
 
-        // Review R11 (2026-12-11): the "N checked in the last hour." sentence is left out when N is 0 (before: always
-        // written, "0 checked in the last hour."), and the data-center list is a part of its own, so the parts add up.
+        // Review R11 (2026-12-11): the "N checked in the last 15 minutes." sentence is left out when N is 0 (before: always
+        // written, "0 checked in the last 15 minutes."), and the data-center list is a part of its own, so the parts add up.
         var breakdown = parts.Count == 0 ? string.Empty : " (" + string.Join(", ", parts) + ")";
         var line = Counted(items, "item", "items") + " to check: " + Counted(requests, "request", "requests") + breakdown + ".";
-        return checkedInLastHour > 0 ? line + " " + Num(checkedInLastHour) + " checked in the last hour." : line;
+        return checkedInLastHour > 0 ? line + " " + Num(checkedInLastHour) + " checked in the last 15 minutes." : line;
     }
 
     /// <summary>The over-ceiling confirmation sentence.</summary>
@@ -312,7 +405,7 @@ public static class UiText
 
     /// <summary>
     /// The v0.3 result line, for example "Checked 20 items: 148 requests sent, 2 larger retries. Past sales for 19 items
-    /// (1 failed: market data busy). 12 were checked in the last hour.". Zero larger retries, an empty past-sales part
+    /// (1 failed: market data busy). 12 were checked in the last 15 minutes.". Zero larger retries, an empty past-sales part
     /// (nothing written and nothing failed) and zero fresh items are left out.
     /// </summary>
     /// <param name="items">Items checked.</param>
@@ -346,7 +439,7 @@ public static class UiText
 
         if (checkedInLastHour > 0)
         {
-            text += " " + Num(checkedInLastHour) + (checkedInLastHour == 1 ? " was" : " were") + " checked in the last hour.";
+            text += " " + Num(checkedInLastHour) + (checkedInLastHour == 1 ? " was" : " were") + " checked in the last 15 minutes.";
         }
 
         return text;

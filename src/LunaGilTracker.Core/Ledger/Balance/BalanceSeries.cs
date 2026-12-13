@@ -41,10 +41,16 @@ public sealed record BucketSpan(DateTimeOffset Start, DateTimeOffset End);
 /// <summary>The gil the retainers hold now, and the moment that figure is good for.</summary>
 /// <param name="Total">The retainers' gil together, as <see cref="RetainerGilView.Total"/> works it out.</param>
 /// <param name="AsOf">
-/// The newest time a retainer whose gil is known was seen, plus the visit gap: a transfer is stamped with the player's gil
+/// The newest time a retainer whose gil is known was seen, or had its gil moved by a dropped visit
+/// (<see cref="RetainerSnapshot.GilAsOf"/>), plus the visit gap: a transfer is stamped with the player's gil
 /// reading, which can follow the retainer's last look. Ledger entries after it are not in the total.
 /// </param>
-public sealed record RetainerGil(long Total, DateTimeOffset AsOf)
+/// <param name="EverySeenSince">
+/// The earliest time a retainer counted in <paramref name="Total"/> was seen, or had its gil moved (the oldest of the
+/// figures the total is built from), so every counted retainer's gil has been read since then. Null when it is not known:
+/// built without it, or a counted retainer's gil was never read. Repeats are not counted.
+/// </param>
+public sealed record RetainerGil(long Total, DateTimeOffset AsOf, DateTimeOffset? EverySeenSince = null)
 {
     /// <summary>The figure for stored retainer snapshots, or null when no retainer's gil is known.</summary>
     /// <param name="snapshots">The stored snapshots of one character.</param>
@@ -58,9 +64,17 @@ public sealed record RetainerGil(long Total, DateTimeOffset AsOf)
             return null;
         }
 
-        var newest = seen.Max(s => s.LastSeen);
+        // OI-148 (2026-12-12, was: the newest last-seen time only): a gil moved by a dropped visit is good from the move.
+        var newest = seen.Max(s => s.GilAsOf is { } moved && moved > s.LastSeen ? moved : s.LastSeen);
         var asOf = newest > DateTimeOffset.MaxValue - visitGap ? DateTimeOffset.MaxValue : newest + visitGap;
-        return new RetainerGil(RetainerGilView.Total(snapshots), asOf);
+
+        // OI-147 (2026-12-12): the oldest figure the total is built from. A counted retainer whose gil was never read holds
+        // nothing it may have been paid, so the time is then unknown.
+        var counted = snapshots.Where(s => !RetainerGilView.IsRepeat(s, snapshots)).ToArray();
+        DateTimeOffset? since = counted.Length == 0 || counted.Any(s => s.Gil is null)
+            ? null
+            : counted.Min(s => s.GilAsOf is { } moved && moved > s.LastSeen ? moved : s.LastSeen);
+        return new RetainerGil(RetainerGilView.Total(snapshots), asOf, since);
     }
 }
 
@@ -127,7 +141,9 @@ public static class BalanceSeries
     /// With <paramref name="retainers"/> and a gil reading, every balance figure (not <see cref="BalanceSeriesResult.CurrentGil"/>)
     /// is the player's gil plus the retainers'. The retainers' gil at a time is the total now minus the changes after that time,
     /// never below 0. Changes are the entries up to <see cref="RetainerGil.AsOf"/>: a transfer changes it by minus its gil, any
-    /// other entry on a retainer by its gil, except a sale read from a game message that no visit has confirmed. Later entries
+    /// other entry on a retainer by its gil, except a sale read from a game message that no visit has confirmed, unless it is
+    /// older than <see cref="RetainerGil.EverySeenSince"/> and no inferred sale or adjustment at a retainer was recorded at or
+    /// after its time. Later entries
     /// are not in the total and are ignored. A transfer is placed at the first player row at or after its time. Events at one instant are all
     /// applied before the low and high are judged. Before the first gil reading the total is held at its value at that reading.
     /// </para>
@@ -162,9 +178,15 @@ public static class BalanceSeries
         // A transfer moves with the player's row that holds it: the first one at or after its time (the same instant, unless the
         // recorder stamped it later or has not stored it yet).
         DateTimeOffset RowTime(DateTimeOffset at) => snaps.FirstOrDefault(s => s.At >= at && s.At <= now)?.At ?? at;
+        // OI-147 (2026-12-12): the newest time a visit booked a rise at a retainer itself (an inferred sale or an adjustment).
+        var lastBooked = mine
+            .Where(e => e.Venue == LedgerVenue.Retainer && e.GilDelta > 0
+                && (e.Kind == LedgerKind.Adjustment || (e.Kind == LedgerKind.Sale && e.LogMessageId is null)))
+            .Select(e => (DateTimeOffset?)e.RecordedAt)
+            .Max();
         var moves = !absolute || retainers is null
             ? Array.Empty<(DateTimeOffset At, long Change)>()
-            : mine.Where(e => e.GilDelta is not null && e.At <= retainers.AsOf && IsRetainerChange(e))
+            : mine.Where(e => e.GilDelta is not null && e.At <= retainers.AsOf && IsRetainerChange(e, retainers.EverySeenSince, lastBooked))
                 .Select(e => e.Kind == LedgerKind.Transfer
                     ? (At: RowTime(e.At), Change: Saturating.Neg(e.GilDelta!.Value))
                     : (e.At, Change: e.GilDelta!.Value))
@@ -330,12 +352,15 @@ public static class BalanceSeries
 
     private static bool IsRetainerAdjustment(LedgerEntry e) => e.Kind == LedgerKind.Adjustment && e.Venue == LedgerVenue.Retainer;
 
-    // Whether an entry changed the gil the retainers' stored total holds. A sale read from a game message is in it only once a
-    // visit has confirmed it; before that the stored gil is older than the sale, or the visit booked the rise itself.
-    private static bool IsRetainerChange(LedgerEntry e) =>
+    // Whether an entry changed the gil the retainers' stored total holds. A sale read from a game message is in it once a
+    // visit has confirmed it. Before that the stored gil can be older than the sale, or the visit booked the rise itself.
+    // OI-147 (2026-12-12, was: an unconfirmed message sale was never in it): it is also in it when every counted retainer's
+    // gil was read after the sale (everySeenSince) and no visit has booked a rise itself since the sale was stamped.
+    private static bool IsRetainerChange(LedgerEntry e, DateTimeOffset? everySeenSince, DateTimeOffset? lastBooked) =>
         e.Kind == LedgerKind.Transfer
         || (e.Venue == LedgerVenue.Retainer
-            && !(e.Kind == LedgerKind.Sale && e.LogMessageId is not null && !e.Notes.Contains(LedgerNote.InventoryConfirmed)));
+            && !(e.Kind == LedgerKind.Sale && e.LogMessageId is not null && !e.Notes.Contains(LedgerNote.InventoryConfirmed)
+                && !(everySeenSince is { } since && e.At < since && !(lastBooked >= e.At))));
 
     // The window's first instant and the far end of the x axis. Data younger than the range starts the window at the first
     // data and leaves the rest of the range ahead of now; all time always ends at now.

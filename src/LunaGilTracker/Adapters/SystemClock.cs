@@ -7,4 +7,7 @@ public sealed class SystemClock : IClock
 {
     /// <inheritdoc />
     public DateTimeOffset UtcNow => DateTimeOffset.UtcNow;
+
+    /// <inheritdoc />
+    public TimeSpan Elapsed => TimeSpan.FromMilliseconds(Environment.TickCount64);
 }

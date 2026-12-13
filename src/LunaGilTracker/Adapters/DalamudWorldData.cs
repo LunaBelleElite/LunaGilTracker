@@ -1,5 +1,6 @@
 using Dalamud.Plugin.Services;
 using LunaGilTracker.Core.Abstractions;
+using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Models;
 using Lumina.Excel.Sheets;
 
@@ -42,7 +43,7 @@ public sealed class DalamudWorldData : IWorldInfo
             }
             catch (Exception ex)
             {
-                _log.Warning(ex, "[LGT] could not read the player's home world id");
+                _log.Warning("[LGT] could not read the player's home world id: {Error}", LogScrub.Error(ex));
                 return null;
             }
         }
@@ -76,7 +77,7 @@ public sealed class DalamudWorldData : IWorldInfo
         }
         catch (Exception ex)
         {
-            _log.Warning(ex, "[LGT] could not read the player's world");
+            _log.Warning("[LGT] could not read the player's world: {Error}", LogScrub.Error(ex));
             return null;
         }
     }
@@ -127,7 +128,7 @@ public sealed class DalamudWorldData : IWorldInfo
         }
         catch (Exception ex)
         {
-            _log.Warning(ex, "[LGT] could not describe the home world's region");
+            _log.Warning("[LGT] could not describe the home world's region: {Error}", LogScrub.Error(ex));
         }
     }
 
@@ -157,7 +158,7 @@ public sealed class DalamudWorldData : IWorldInfo
         }
         catch (Exception ex)
         {
-            _log.Warning(ex, "[LGT] could not read the World sheet records");
+            _log.Warning("[LGT] could not read the World sheet records: {Error}", LogScrub.Error(ex));
             return Array.Empty<WorldRecord>();
         }
     }
@@ -175,7 +176,7 @@ public sealed class DalamudWorldData : IWorldInfo
         }
         catch (Exception ex)
         {
-            _log.Warning(ex, "[LGT] could not read the World sheet");
+            _log.Warning("[LGT] could not read the World sheet: {Error}", LogScrub.Error(ex));
             return Array.Empty<string>();
         }
     }

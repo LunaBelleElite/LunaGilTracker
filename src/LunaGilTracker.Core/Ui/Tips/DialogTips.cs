@@ -9,13 +9,13 @@ public static class DialogTips
     // ---- History window ----
 
     /// <summary>The "days shown" box.</summary>
-    public const string HistoryDaysShown = "How many past days of stored prices to list below, from 1 to 3650.";
+    public const string HistoryDaysShown = "How many past days to show below, from 1 to 3650. The Past sales graph and table show today on top of them.";
 
     /// <summary>A current / typical / data age line.</summary>
     public const string HistoryFlagLine = "Current is the lowest price listed at the last check. Typical is the middle of recent days' prices, not counting today. Data age is how old that check is.";
 
     /// <summary>The "newest stored price captured" line.</summary>
-    public const string HistoryCaptured = "When the plugin last stored a price for this item. Nothing is fetched by opening this window.";
+    public const string HistoryCaptured = "When the price the list shows for this entry was stored. Opening this window fetches nothing.";
 
     /// <summary>Date column.</summary>
     public const string HistoryColDate = "The day the prices were recorded. Days follow UTC (world clock time), not your local time.";
@@ -37,6 +37,36 @@ public static class DialogTips
 
     /// <summary>Kind column.</summary>
     public const string HistoryColKind = "A day shown as full kept its readings one by one. A day shown as rollup had older readings squeezed into one summary.";
+
+    /// <summary>The Past sales tab.</summary>
+    public const string TabPastSales = "Sales stored for this item on its world, by day. Stored by Check prices with past sales on, or seen on the market board.";
+
+    /// <summary>The Listing prices tab.</summary>
+    public const string TabListingPrices = "Listing prices stored by your checks or seen on the market board, summed up by day.";
+
+    /// <summary>The past-sales price graph.</summary>
+    public const string PastGraph = "Each dot is a day's middle sale price per unit, in gil. A triangle is far off the rest. The line runs on across days with no stored sales. Hover for that day.";
+
+    /// <summary>Past sales Date column.</summary>
+    public const string PastColDate = "The day of the sales. Days follow UTC (world clock time), not your local time. Today's row can still change.";
+
+    /// <summary>Past sales Quality column.</summary>
+    public const string PastColQuality = "HQ or NQ. High quality and normal quality sales are kept apart.";
+
+    /// <summary>Past sales Low column.</summary>
+    public const string PastColLow = "The cheapest sale that day, per unit, in gil. Prices wildly off that day's middle may be left out.";
+
+    /// <summary>Past sales Median column.</summary>
+    public const string PastColMedian = "The middle sale price that day, per unit, in gil.";
+
+    /// <summary>Past sales High column.</summary>
+    public const string PastColHigh = "The most expensive sale that day, per unit, in gil. Prices wildly off that day's middle may be left out.";
+
+    /// <summary>Past sales Sales column.</summary>
+    public const string PastColSales = "How many separate sales that day's figures cover.";
+
+    /// <summary>Past sales Units column.</summary>
+    public const string PastColUnits = "How many items those sales moved, counting every item in a stack.";
 
     // ---- Ledger entry editor ----
 

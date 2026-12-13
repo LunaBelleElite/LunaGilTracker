@@ -26,9 +26,9 @@ public static class LedgerCsv
     /// <remarks>
     /// The text carries the mark as its first character. Turn it into file bytes with <see cref="ToBytes"/>; writing it
     /// through an encoding that adds its own mark would put two at the front.
-    /// The text columns character, item_name and reason get a leading apostrophe when they begin with
-    /// <c>=</c>, <c>+</c>, <c>-</c>, <c>@</c>, a tab or a carriage return, so a spreadsheet does not run them as a
-    /// formula; number columns are never altered. The first column, "#", is the entry's ledger number (<see cref="EntryNumbers"/>), in plain digits; a deleted entry's number is never reused, so the numbers written can have gaps.
+    /// The text columns character, home_world, item_name and reason get a leading apostrophe when their first character
+    /// that is not a space is <c>=</c>, <c>+</c>, <c>-</c>, <c>@</c>, a tab or a carriage return, so a spreadsheet does not
+    /// run them as a formula (the spaces are kept, after the apostrophe); number columns are never altered. The first column, "#", is the entry's ledger number (<see cref="EntryNumbers"/>), in plain digits; a deleted entry's number is never reused, so the numbers written can have gaps.
     /// </remarks>
     /// <param name="revisions">Every revision; only each entry's current, non-deleted state is written.</param>
     /// <param name="names">Item names.</param>
@@ -138,7 +138,7 @@ public static class LedgerCsv
             e.Id.ToString("D", inv),
             e.Revision.ToString(inv),
             Guard(e.Character.Name),
-            e.Character.HomeWorld,
+            Guard(e.Character.HomeWorld),
             TimeZoneInfo.ConvertTime(e.At, zone).ToString("yyyy-MM-dd'T'HH:mm:ssK", inv),
             e.Kind.ToString(),
             e.ItemId?.ToString(inv) ?? string.Empty,
@@ -161,8 +161,11 @@ public static class LedgerCsv
         };
     }
 
-    private static string Guard(string text) =>
-        text.Length > 0 && text[0] is '=' or '+' or '-' or '@' or '\t' or '\r' ? "'" + text : text;
+    private static string Guard(string text)
+    {
+        var first = text.AsSpan().TrimStart(' ');
+        return first.Length > 0 && first[0] is '=' or '+' or '-' or '@' or '\t' or '\r' ? "'" + text : text;
+    }
 
     private static void AppendRecord(StringBuilder sb, IReadOnlyList<string> fields)
     {

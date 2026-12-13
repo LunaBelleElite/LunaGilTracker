@@ -4,6 +4,7 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin.Services;
+using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Ledger.Abstractions;
 using LunaGilTracker.Core.Ledger.Editing;
 using LunaGilTracker.Core.Ledger.Model;
@@ -109,7 +110,7 @@ public sealed class ReviewDialog : Window
             if (!_drawFailureLogged)
             {
                 _drawFailureLogged = true;
-                _log.Error(ex, "[LGT] Review dialog draw failed");
+                _log.Error("[LGT] Review dialog draw failed: {Error}", LogScrub.Error(ex));
             }
         }
     }
@@ -337,7 +338,7 @@ public sealed class ReviewDialog : Window
         {
             _messageIsError = true;
             _message = "That could not be saved. See the log.";
-            _log.Error(ex, "[LGT] Tagging an entry failed");
+            _log.Error("[LGT] Tagging an entry failed: {Error}", LogScrub.Error(ex));
         }
     }
 

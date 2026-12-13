@@ -1,6 +1,7 @@
 using Dalamud.Plugin.Services;
 using LunaGilTracker.Core.Abstractions;
 using Lumina.Excel.Sheets;
+using LunaGilTracker.Core.Diagnostics;
 
 namespace LunaGilTracker.Adapters;
 
@@ -31,7 +32,7 @@ public sealed class LuminaItemNames : IItemNames
         }
         catch (Exception ex)
         {
-            _log.Warning(ex, "[LGT] item name lookup failed for {ItemId}", itemId);
+            _log.Warning("[LGT] item name lookup failed for {ItemId}: {Error}", itemId, LogScrub.Error(ex));
             return string.Empty;
         }
     }
@@ -63,7 +64,7 @@ public sealed class LuminaItemNames : IItemNames
         }
         catch (Exception ex)
         {
-            _log.Error(ex, "[LGT] could not build the item name index");
+            _log.Error("[LGT] could not build the item name index: {Error}", LogScrub.Error(ex));
             _index = Array.Empty<(uint, string)>();
         }
     }

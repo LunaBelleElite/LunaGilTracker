@@ -11,8 +11,11 @@ public sealed class MemoizingPriceQuery : IPriceQuery
 {
     private readonly IPriceQuery _inner;
     private readonly Dictionary<(MarketScope Scope, uint ItemId), LatestPrice?> _latest = new();
+    private readonly Dictionary<(MarketScope Scope, uint ItemId, WatchQuality Quality), LatestPrice?> _entryLatest = new();
     private readonly Dictionary<(MarketScope Scope, uint ItemId, int Days), IReadOnlyList<DayValue>> _days = new();
     private readonly Dictionary<(MarketScope Scope, uint ItemId), IReadOnlyList<SaleFlag>> _flags = new();
+
+    private readonly Dictionary<(MarketScope Scope, uint ItemId, WatchQuality Quality), IReadOnlyList<SaleFlag>> _entryFlags = new();
 
     /// <summary>Creates the wrapper.</summary>
     /// <param name="inner">The query to read through.</param>
@@ -25,6 +28,18 @@ public sealed class MemoizingPriceQuery : IPriceQuery
         {
             value = _inner.GetLatest(scope, itemId);
             _latest[(scope, itemId)] = value;
+        }
+
+        return value;
+    }
+
+    /// <inheritdoc />
+    public LatestPrice? GetLatest(MarketScope scope, uint itemId, WatchQuality quality)
+    {
+        if (!_entryLatest.TryGetValue((scope, itemId, quality), out var value))
+        {
+            value = _inner.GetLatest(scope, itemId, quality);
+            _entryLatest[(scope, itemId, quality)] = value;
         }
 
         return value;
@@ -49,6 +64,18 @@ public sealed class MemoizingPriceQuery : IPriceQuery
         {
             value = _inner.GetFlags(scope, itemId);
             _flags[(scope, itemId)] = value;
+        }
+
+        return value;
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<SaleFlag> GetFlags(MarketScope scope, uint itemId, WatchQuality quality)
+    {
+        if (!_entryFlags.TryGetValue((scope, itemId, quality), out var value))
+        {
+            value = _inner.GetFlags(scope, itemId, quality);
+            _entryFlags[(scope, itemId, quality)] = value;
         }
 
         return value;

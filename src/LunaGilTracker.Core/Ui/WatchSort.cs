@@ -23,6 +23,12 @@ public enum WatchColumn
 
     /// <summary>Our own last fetch; ascending puts the oldest check first.</summary>
     LastChecked,
+
+    /// <summary>Price of the newest stored sale.</summary>
+    LastSale,
+
+    /// <summary>Sales per day over the last 30 full days.</summary>
+    SalesPerDay,
 }
 
 /// <summary>Row ordering for the watch table.</summary>
@@ -93,6 +99,8 @@ public static class WatchSort
         WatchColumn.Typical => Nullable(a.Typical, b.Typical, descending),
         WatchColumn.DataAge => Nullable(a.DataAge, b.DataAge, descending),
         WatchColumn.LastChecked => Nullable(a.LastChecked, b.LastChecked, descending),
+        WatchColumn.LastSale => Nullable(a.LastSale, b.LastSale, descending),
+        WatchColumn.SalesPerDay => Nullable(a.SalesPerDay, b.SalesPerDay, descending),
         WatchColumn.Flag => Directed(b.IsFlagged.CompareTo(a.IsFlagged), descending),
         _ => 0,
     };

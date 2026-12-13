@@ -33,6 +33,48 @@ public static class SaleRules
         return qualities.Select(q => EvaluateOne(entry, q, snapshots, rollups, settings, now)).ToArray();
     }
 
+    /// <summary>
+    /// The snapshot that is the current word on one price series. It is the newest, except that a newer snapshot with no price
+    /// (sold out) replaces a price only when Universalis's own look at the world is at least as new as that price: with no
+    /// upload time, only a stand-in one, or an older one, the price stands. Listings snapshots never count.
+    /// </summary>
+    /// <param name="series">Snapshots of one scope, item and quality.</param>
+    /// <returns>The snapshot, or null when there is none.</returns>
+    internal static PriceSnapshot? Standing(IEnumerable<PriceSnapshot> series)
+    {
+        var newestFirst = series.Where(s => s.Source != SnapshotSource.UniversalisListings).OrderByDescending(s => s.CapturedAt).ToArray();
+        var priced = newestFirst.FirstOrDefault(s => s.MinListing is not null);
+        if (priced is null)
+        {
+            return newestFirst.FirstOrDefault();
+        }
+
+        var seenAt = priced.DataTime ?? priced.CapturedAt;
+        var soldOut = newestFirst.TakeWhile(s => s.MinListing is null).Any(s => !s.DataTimeIsStandIn && s.DataTime >= seenAt);
+        return soldOut ? newestFirst[0] : priced;
+    }
+
+    /// <summary>
+    /// The snapshot the rules judge: <see cref="Standing"/>, except that when judging by data center the newest snapshot's
+    /// data-center figure is used whenever it has one, sold out on the world or not.
+    /// </summary>
+    /// <param name="series">Snapshots of one scope, item and quality.</param>
+    /// <param name="scope">The series' scope.</param>
+    /// <param name="settings">The global settings.</param>
+    /// <returns>The snapshot, or null when there is none.</returns>
+    internal static PriceSnapshot? Judged(IEnumerable<PriceSnapshot> series, MarketScope scope, RuleSettings settings)
+    {
+        var all = series.Where(s => s.Source != SnapshotSource.UniversalisListings).ToArray();
+        var newest = all.OrderByDescending(s => s.CapturedAt).FirstOrDefault();
+        return JudgesDataCenter(scope, settings) && newest?.MinListingDataCenter is not null ? newest : Standing(all);
+    }
+
+    private static bool HasNoFigure(PriceSnapshot s) =>
+        s.MinListing is null && s.MinListingDataCenter is null && s.MinListingRegion is null && s.AverageSale is null && s.SalesPerDay is null;
+
+    private static bool JudgesDataCenter(MarketScope scope, RuleSettings settings) =>
+        settings.JudgeBy == Settings.JudgeBy.DataCenter && scope.Kind == ScopeKind.World;
+
     private static SaleFlag EvaluateOne(
         WatchEntry entry, Quality quality, IReadOnlyList<PriceSnapshot> all,
         IReadOnlyList<DayRollup> rollups, RuleSettings settings, DateTimeOffset now)
@@ -50,8 +92,10 @@ public static class SaleRules
         // after the aggregated one in the same check, so taking it as "the newest" silently replaced the price being judged
         // (Judge by = DataCenter fell back to the world price) and the flag's data time. It never judges anything.
         var snaps = all.Where(s => s.Key == key && s.Source != SnapshotSource.UniversalisListings).ToArray();
-        var newest = snaps.OrderByDescending(s => s.CapturedAt).FirstOrDefault();
-        if (newest is null)
+        var newest = Judged(snaps, entry.Scope, settings);
+        // OI-160 (2026-12-12): a quality that has never had any figure, only empty looks (see AggregatedParser), is judged as
+        // if nothing were stored, so an NQ-only item's NQ/HQ row reads as it did before empty looks existed.
+        if (newest is null || snaps.All(HasNoFigure))
         {
             return new SaleFlag(key, Array.Empty<FlagReason>(), null, entry.TargetPrice, null, null, 0, null, null, Array.Empty<FlagNote>());
         }
@@ -60,7 +104,7 @@ public static class SaleRules
         var age = now - dataTime;
         // Judge-by (design sections 4 and 5): a data-center figure is only carried by Universalis snapshots, so a
         // snapshot without one is judged on its own-scope figure rather than dropped.
-        var judgeDc = settings.JudgeBy == Settings.JudgeBy.DataCenter && entry.Scope.Kind == ScopeKind.World;
+        var judgeDc = JudgesDataCenter(entry.Scope, settings);
         var current = judgeDc
             ? newest.MinListingDataCenter ?? newest.MinListing
             : newest.MinListing;

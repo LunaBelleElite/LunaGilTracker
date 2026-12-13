@@ -13,9 +13,17 @@ namespace LunaGilTracker.Core.Ledger.Model;
 /// <param name="Prices">The listed unit price per market slot, as last read from the game, for the slots whose price was read
 /// (above zero); null when none was read (older files, or a read that returned nothing). Kept apart from
 /// <see cref="Listings"/> on purpose, so listing equality (which matching relies on) never depends on a price.</param>
+/// <param name="InferredGil">The gil of the sales inferred on this record while it carried no name or id (above zero), or null
+/// when none was (older files, a named record, a record whose sales all came with an identity). When a later named look of a
+/// retainer folds this record into its own, that gil is taken off the named look's rise, so one sale is never booked twice
+/// (OI-116, 2026-12-12).</param>
+/// <param name="GilAsOf">When <see cref="Gil"/> was last set, when that is later than <see cref="LastSeen"/>: a dropped visit
+/// moved the record's gil by the transfers it booked without refreshing the record. Null when the gil was set by the look
+/// that set <see cref="LastSeen"/> (older files, a new or refreshed record) (OI-148, 2026-12-12).</param>
 public sealed record RetainerSnapshot(
     Guid RetainerKey, long? Gil, IReadOnlyList<MarketSlot> Listings, DateTimeOffset LastSeen,
-    string? RetainerName = null, ulong? RetainerId = null, bool Unsure = false, IReadOnlyDictionary<uint, long>? Prices = null);
+    string? RetainerName = null, ulong? RetainerId = null, bool Unsure = false, IReadOnlyDictionary<uint, long>? Prices = null,
+    long? InferredGil = null, DateTimeOffset? GilAsOf = null);
 
 /// <summary>Rules for telling whether two looks at a retainer are the same retainer.</summary>
 public static class RetainerIdentity

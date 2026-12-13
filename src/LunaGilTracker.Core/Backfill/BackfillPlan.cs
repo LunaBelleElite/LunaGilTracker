@@ -4,7 +4,7 @@ namespace LunaGilTracker.Core.Backfill;
 
 /// <summary>
 /// One watched entry as the backfill planner sees it: an item in a scope, whether it is tracked
-/// across worlds, and whether the 1-hour cache already covers it.
+/// across worlds, and whether the 15-minute wait already covers it.
 /// </summary>
 /// <param name="ItemId">The item id.</param>
 /// <param name="Scope">The entry's own scope.</param>

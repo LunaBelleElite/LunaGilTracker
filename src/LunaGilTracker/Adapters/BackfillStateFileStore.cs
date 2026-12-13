@@ -1,5 +1,6 @@
 using Dalamud.Plugin.Services;
 using LunaGilTracker.Core.Abstractions;
+using LunaGilTracker.Core.Diagnostics;
 
 namespace LunaGilTracker.Adapters;
 
@@ -75,7 +76,7 @@ public sealed class BackfillStateFileStore : IBackfillStateStore
         }
 
         _warned = true;
-        // Review3 R4: the file name only; the full path holds the Windows user name.
-        _log.Warning(ex, "[LGT] " + what + ": " + Path.GetFileName(_path));
+        // Review3 R4 and OI-44: no full path, neither here nor from the exception; it holds the Windows user name.
+        _log.Warning("[LGT] " + what + ": " + Path.GetFileName(_path) + ": {Error}", LogScrub.Error(ex));
     }
 }

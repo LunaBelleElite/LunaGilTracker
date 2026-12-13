@@ -5,6 +5,7 @@ using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin.Services;
 using LunaGilTracker.Core.Abstractions;
+using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Ledger.Abstractions;
 using LunaGilTracker.Core.Ledger.Accounting;
 using LunaGilTracker.Core.Ledger.Balance;
@@ -139,6 +140,24 @@ internal static class LedgerWindowText
 
     /// <summary>Shown under the Retainers tab's table: why the gil may be out of date.</summary>
     public const string RetainersStaleNote = "A retainer's gil is read while a retainer is open, so it may be out of date.";
+
+    /// <summary>The right-click menu item of a retainer row.</summary>
+    public const string ForgetRetainerItem = "Forget this retainer";
+
+    /// <summary>The button that confirms forgetting a retainer.</summary>
+    public const string ForgetRetainerYes = "Forget";
+
+    /// <summary>The question asked before a retainer is forgotten.</summary>
+    /// <param name="name">The retainer's name as the list shows it.</param>
+    /// <param name="gil">The retainer's gil as the list shows it.</param>
+    /// <returns>The text.</returns>
+    public static string ForgetQuestion(string name, string gil) => $"Forget {name} (gil: {gil})?";
+
+    /// <summary>Added to the question when older, hidden records of the retainer go with it.</summary>
+    /// <param name="count">How many.</param>
+    /// <returns>The text.</returns>
+    public static string ForgetOlderRecords(int count) =>
+        $"Also removes {CountText(count)} older hidden record(s) that look like this retainer.";
 
     /// <summary>The label of the Retainers tab's total row.</summary>
     public const string RetainersTotalLabel = "Total";
@@ -563,6 +582,9 @@ public sealed class LedgerWindow : Window
     private readonly RetryGate _buildRetry = new(TimeSpan.FromSeconds(BuildRetrySeconds));
     private readonly Func<ThemeSettings>? _getTheme;
     private readonly Func<IReadOnlyList<RetainerSnapshot>>? _getRetainers;
+    private readonly Action<Guid>? _forgetRetainer;
+    private ForgetRequest? _forget;
+    private bool _openForget;
     private readonly Func<CharacterKey, IReadOnlyList<GilSnapshot>>? _getReadings;
     private bool _auditFailureLogged;
     private IDisposable? _style;
@@ -579,6 +601,7 @@ public sealed class LedgerWindow : Window
     /// <param name="getTheme">Reads the colour theme settings, or null for the default theme.</param>
     /// <param name="getRetainers">Reads the stored retainer snapshots for the Retainers tab, or null for none. Called once per rebuild, never per frame.</param>
     /// <param name="getReadings">Reads one character's stored gil readings for the audit line, or null for none (then no audit line is drawn). Called once per rebuild, never per frame.</param>
+    /// <param name="forgetRetainer">Forgets a stored retainer of the logged-in character once the player has confirmed it, or null to offer no such menu.</param>
     public LedgerWindow(
         ILedgerStore store,
         Func<MarketLookup> market,
@@ -590,7 +613,8 @@ public sealed class LedgerWindow : Window
         IPluginLog log,
         Func<ThemeSettings>? getTheme = null,
         Func<IReadOnlyList<RetainerSnapshot>>? getRetainers = null,
-        Func<CharacterKey, IReadOnlyList<GilSnapshot>>? getReadings = null)
+        Func<CharacterKey, IReadOnlyList<GilSnapshot>>? getReadings = null,
+        Action<Guid>? forgetRetainer = null)
         : base("Luna Gil Tracker: ledger###LGTLedger")
     {
         _store = store;
@@ -605,6 +629,7 @@ public sealed class LedgerWindow : Window
         _getTheme = getTheme;
         _getRetainers = getRetainers;
         _getReadings = getReadings;
+        _forgetRetainer = forgetRetainer;
         _editor.Changed += MarkDirty;
         _mergeDialog.Changed += MarkDirty;
         Size = new Vector2(980, 560);
@@ -638,7 +663,7 @@ public sealed class LedgerWindow : Window
             if (!_drawFailureLogged)
             {
                 _drawFailureLogged = true;
-                _log.Error(ex, "[LGT] Ledger window draw failed");
+                _log.Error("[LGT] Ledger window draw failed: {Error}", LogScrub.Error(ex));
             }
         }
     }
@@ -978,7 +1003,7 @@ public sealed class LedgerWindow : Window
         {
             _exportFailed = true;
             _exportLine = "The export failed: " + ex.Message;
-            _log.Error(ex, "[LGT] Ledger CSV export failed");
+            _log.Error("[LGT] Ledger CSV export failed: {Error}", LogScrub.Error(ex));
         }
     }
 
@@ -1020,7 +1045,7 @@ public sealed class LedgerWindow : Window
             if (!_buildFailureLogged)
             {
                 _buildFailureLogged = true;
-                _log.Error(ex, "[LGT] Could not build the ledger");
+                _log.Error("[LGT] Could not build the ledger: {Error}", LogScrub.Error(ex));
             }
         }
     }
@@ -1080,7 +1105,7 @@ public sealed class LedgerWindow : Window
             if (!_auditFailureLogged)
             {
                 _auditFailureLogged = true;
-                _log.Error(ex, "[LGT] Could not work out the ledger audit line");
+                _log.Error("[LGT] Could not work out the ledger audit line: {Error}", LogScrub.Error(ex));
             }
 
             return null;
@@ -1151,13 +1176,14 @@ public sealed class LedgerWindow : Window
         {
             var snapshots = _getRetainers?.Invoke() ?? Array.Empty<RetainerSnapshot>();
             var rows = RetainerGilView.Rows(snapshots)
-                .Select(r => new RetainerLine(r, UiText.AgoText(now - r.LastSeen)))
+                .Select(r => new RetainerLine(
+                    r, UiText.AgoText(now - r.LastSeen), snapshots.Count - RetainerGilView.Without(snapshots, r.RetainerKey).Count - 1))
                 .ToArray();
             return new RetainerList(rows, RetainerGilView.Total(snapshots), rows.Sum(r => r.Row.ListingCount));
         }
         catch (Exception ex)
         {
-            _log.Error(ex, "[LGT] Could not read the retainer list");
+            _log.Error("[LGT] Could not read the retainer list: {Error}", LogScrub.Error(ex));
             return new RetainerList(Array.Empty<RetainerLine>(), 0, 0);
         }
     }
@@ -1179,6 +1205,11 @@ public sealed class LedgerWindow : Window
     private EntryRow RowOf(LedgerEntry e, MarketScope scope, MarketLookup lookup) =>
         new(e, LedgerWindowText.ItemText(_names, e), MarketTextOf(e, scope, lookup), LedgerWindowText.Notes(e));
 
+    // Outer size of a vertically scrolling table: the height left in the tab, never less than the floor (in unscaled pixels). The share
+    // below 1 leaves room for a second section under the table. Without ScrollY and a height the header cannot stay put.
+    private static Vector2 TableSize(float floor, float share = 1f) =>
+        new(0f, Math.Max(ImGui.GetContentRegionAvail().Y * share, floor * ImGuiHelpers.GlobalScale));
+
     private void DrawEntries(Snapshot snap, IReadOnlyList<EntryRow> rows, string tableId)
     {
         if (rows.Count == 0)
@@ -1194,14 +1225,15 @@ public sealed class LedgerWindow : Window
         }
 
         const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX;
-        if (!ImGui.BeginTable(tableId, 12, flags))
+            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
+        if (!ImGui.BeginTable(tableId, 12, flags, TableSize(80f)))
         {
             return;
         }
 
         try
         {
+            ImGui.TableSetupScrollFreeze(0, 1);
             ImGui.TableSetupColumn("Time");
             ImGui.TableSetupColumn(LedgerWindowText.InferredMarker);
             ImGui.TableSetupColumn("What");
@@ -1441,11 +1473,13 @@ public sealed class LedgerWindow : Window
         }
 
         const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX;
-        if (view.Rows.Count > 0 && ImGui.BeginTable("lgt-ledger-items", 14, flags))
+            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
+        var size = view.Together.Count > 0 ? TableSize(120f, 0.55f) : TableSize(80f);
+        if (view.Rows.Count > 0 && ImGui.BeginTable("lgt-ledger-items", 14, flags, size))
         {
             try
             {
+                ImGui.TableSetupScrollFreeze(0, 1);
                 foreach (var h in new[] { "Item", "Q", "Bought", "Spent", "Sold", "Made", "Crafted", "Avg buy", "Avg sale", "Profit", "Vs market", "No gil", LedgerWindowText.ItemCraftedCostHeader, LedgerWindowText.ItemProfitAfterMaterialsHeader })
                 {
                     ImGui.TableSetupColumn(h);
@@ -1607,14 +1641,15 @@ public sealed class LedgerWindow : Window
         }
 
         const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX;
-        if (!ImGui.BeginTable("lgt-ledger-crafted", LedgerWindowText.CraftedTableHeaders.Length, flags))
+            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
+        if (!ImGui.BeginTable("lgt-ledger-crafted", LedgerWindowText.CraftedTableHeaders.Length, flags, TableSize(80f)))
         {
             return;
         }
 
         try
         {
+            ImGui.TableSetupScrollFreeze(0, 1);
             foreach (var h in LedgerWindowText.CraftedTableHeaders)
             {
                 ImGui.TableSetupColumn(h);
@@ -1713,11 +1748,13 @@ public sealed class LedgerWindow : Window
         }
 
         const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX;
-        if (ImGui.BeginTable("lgt-ledger-crafts", 8, flags))
+            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
+        var size = view.Products.Count > 0 ? TableSize(120f, 0.55f) : TableSize(80f);
+        if (ImGui.BeginTable("lgt-ledger-crafts", 8, flags, size))
         {
             try
             {
+                ImGui.TableSetupScrollFreeze(0, 1);
                 foreach (var h in new[] { "Time", "Made", "Materials", "Material cost", "Cost per unit", "Avg sale", "Margin per unit (estimate)", "Market margin (estimate)" })
                 {
                     ImGui.TableSetupColumn(h);
@@ -1743,10 +1780,11 @@ public sealed class LedgerWindow : Window
         ImGui.Spacing();
         ImGui.TextUnformatted("Per product");
         Tip.Last(LedgerTips.PerProductHeading);
-        if (ImGui.BeginTable("lgt-ledger-products", 5, flags))
+        if (ImGui.BeginTable("lgt-ledger-products", 5, flags, TableSize(120f)))
         {
             try
             {
+                ImGui.TableSetupScrollFreeze(0, 1);
                 foreach (var h in new[] { "Product", "Q", "Units", "Total cost (single-product crafts)", "Cost per unit" })
                 {
                     ImGui.TableSetupColumn(h);
@@ -1827,14 +1865,15 @@ public sealed class LedgerWindow : Window
         }
 
         const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX;
-        if (!ImGui.BeginTable("lgt-ledger-days", 8, flags))
+            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
+        if (!ImGui.BeginTable("lgt-ledger-days", 8, flags, TableSize(80f)))
         {
             return;
         }
 
         try
         {
+            ImGui.TableSetupScrollFreeze(0, 1);
             foreach (var h in new[] { "Day", "Spent", "Made", "Net", "Other gil (net)", "Entries", "Inferred", "No gil value" })
             {
                 ImGui.TableSetupColumn(h);
@@ -1911,8 +1950,8 @@ public sealed class LedgerWindow : Window
         }
 
         const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX;
-        if (!ImGui.BeginTable("lgt-ledger-all", 13, flags))
+            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
+        if (!ImGui.BeginTable("lgt-ledger-all", 13, flags, TableSize(80f)))
         {
             return;
         }
@@ -2058,14 +2097,15 @@ public sealed class LedgerWindow : Window
         }
 
         const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX;
-        if (!ImGui.BeginTable("lgt-ledger-rewards", 5, flags))
+            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
+        if (!ImGui.BeginTable("lgt-ledger-rewards", 5, flags, TableSize(80f)))
         {
             return;
         }
 
         try
         {
+            ImGui.TableSetupScrollFreeze(0, 1);
             ImGui.TableSetupColumn("Group");
             ImGui.TableSetupColumn("Time");
             ImGui.TableSetupColumn("Gil");
@@ -2124,7 +2164,7 @@ public sealed class LedgerWindow : Window
         Tip.Last(LedgerTips.RewardGroupRow);
     }
 
-    private static void DrawRetainers(Snapshot snap)
+    private void DrawRetainers(Snapshot snap)
     {
         var list = snap.Retainers;
         if (list.Lines.Count == 0)
@@ -2135,15 +2175,19 @@ public sealed class LedgerWindow : Window
 
         ImGui.TextDisabled(LedgerWindowText.RetainersStaleNote);
         Tip.Last(RetainerTips.SalesPriceCheck);
+        // The rows are the logged-in character's, whichever ledger is picked, so forgetting is offered only while the two are
+        // the same and that ledger can be written.
+        var canForget = _forgetRetainer is not null && !snap.ReadOnly && snap.Character.Equals(_currentCharacter());
         const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX;
-        if (!ImGui.BeginTable("lgt-ledger-retainers", 4, flags))
+            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
+        if (!ImGui.BeginTable("lgt-ledger-retainers", 4, flags, TableSize(80f)))
         {
             return;
         }
 
         try
         {
+            ImGui.TableSetupScrollFreeze(0, 1);
             foreach (var h in new[] { "Retainer", "Gil", "Listings", "Last seen" })
             {
                 ImGui.TableSetupColumn(h);
@@ -2154,10 +2198,17 @@ public sealed class LedgerWindow : Window
             {
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted(line.Row.Unsure ? line.Row.DisplayName + RetainerGilView.UnsureSuffix : line.Row.DisplayName);
-                if (line.Row.Unsure)
+                var name = line.Row.Unsure ? line.Row.DisplayName + RetainerGilView.UnsureSuffix : line.Row.DisplayName;
+                ImGui.PushID(line.Row.RetainerKey.ToString());
+                try
                 {
-                    Tip.Last(RetainerTips.UnsureRow);
+                    ImGui.Selectable(name);
+                    Tip.Last(line.Row.Unsure ? RetainerTips.UnsureRow : RetainerTips.RetainerRowHint);
+                    DrawRetainerMenu(line, name, canForget);
+                }
+                finally
+                {
+                    ImGui.PopID();
                 }
 
                 ImGui.TableNextColumn();
@@ -2182,6 +2233,85 @@ public sealed class LedgerWindow : Window
         {
             ImGui.EndTable();
         }
+
+        DrawForgetQuestion(canForget);
+    }
+
+    // OI-151: the right-click menu of a retainer row. It only asks; nothing is removed until the question is answered.
+    private void DrawRetainerMenu(RetainerLine line, string name, bool canForget)
+    {
+        if (_forgetRetainer is null || !ImGui.BeginPopupContextItem("##retainerMenu"))
+        {
+            return;
+        }
+
+        try
+        {
+            if (ImGui.MenuItem(LedgerWindowText.ForgetRetainerItem, string.Empty, false, canForget))
+            {
+                _forget = new ForgetRequest(line.Row.RetainerKey, name, UiText.GilText(line.Row.Gil), line.HiddenCopies);
+                _openForget = true;
+            }
+
+            Tip.Last(RetainerTips.ForgetRetainer);
+        }
+        finally
+        {
+            ImGui.EndPopup();
+        }
+    }
+
+    // Opened and drawn here, outside the table and the row's ID, so both calls name the same popup. Clicking elsewhere closes it
+    // and removes nothing.
+    private void DrawForgetQuestion(bool canForget)
+    {
+        if (_openForget)
+        {
+            _openForget = false;
+            ImGui.OpenPopup("##forgetRetainer");
+        }
+
+        if (!ImGui.BeginPopup("##forgetRetainer"))
+        {
+            return;
+        }
+
+        try
+        {
+            if (_forget is not { } request || !canForget)
+            {
+                ImGui.CloseCurrentPopup();
+                return;
+            }
+
+            ImGui.TextUnformatted(LedgerWindowText.ForgetQuestion(request.Name, request.Gil));
+            if (request.HiddenCopies > 0)
+            {
+                ImGui.TextUnformatted(LedgerWindowText.ForgetOlderRecords(request.HiddenCopies));
+            }
+
+            if (ImGui.Button(LedgerWindowText.ForgetRetainerYes))
+            {
+                _forgetRetainer?.Invoke(request.Key);
+                _forget = null;
+                _dirty = true;
+                ImGui.CloseCurrentPopup();
+            }
+
+            Tip.Last(RetainerTips.ForgetRetainerConfirm);
+            ImGui.SameLine();
+            if (ImGui.Button("Cancel##forget"))
+            {
+                _forget = null;
+                ImGui.CloseCurrentPopup();
+            }
+
+            Tip.Last(RetainerTips.ForgetRetainerCancel);
+        }
+        finally
+        {
+            ImGui.EndPopup();
+        }
     }
 
     // Right-aligned plain text in the current table cell, in the normal text colour (retainer gil is not a gain or a loss).
@@ -2196,7 +2326,9 @@ public sealed class LedgerWindow : Window
         ImGui.TextUnformatted(text);
     }
 
-    private sealed record RetainerLine(RetainerGilRow Row, string Ago);
+    private sealed record RetainerLine(RetainerGilRow Row, string Ago, int HiddenCopies);
+
+    private sealed record ForgetRequest(Guid Key, string Name, string Gil, int HiddenCopies);
 
     private sealed record RetainerList(IReadOnlyList<RetainerLine> Lines, long TotalGil, int TotalListings);
 

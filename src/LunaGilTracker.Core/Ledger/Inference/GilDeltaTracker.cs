@@ -167,13 +167,19 @@ public sealed class GilDeltaTracker
 
     /// <summary>
     /// Reads the character's gil for the baseline only: the baseline moves to it and nothing is recorded, held or
-    /// reported. For readings taken while capture is switched off, so the next real change is measured from here.
+    /// reported (a change leaves one debug line).
+    /// For readings taken while capture is switched off, so the next real change is measured from here.
     /// </summary>
     /// <param name="gil">The gil now.</param>
     public void BaselineObserved(long gil)
     {
         if (_character is not null)
         {
+            if (_baseline is { } before && gil != before)
+            {
+                Debug($"[LGT] gil change of {Signed(gil - before)} not recorded: the ledger is switched off");
+            }
+
             _baseline = gil;
         }
     }

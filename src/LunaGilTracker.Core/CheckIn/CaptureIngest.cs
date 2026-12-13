@@ -168,12 +168,17 @@ public sealed class CaptureIngest : ICaptureSink
 
         var scope = new MarketScope(ScopeKind.World, history.WorldName);
         var existing = new List<SaleRecord>();
+        var rolled = new HashSet<(uint, Quality, DateOnly)>();
         var failed = new HashSet<uint>();
         foreach (var itemId in history.Sales.Select(s => s.ItemId).Distinct())
         {
             try
             {
-                existing.AddRange(_store.ReadItem(scope, itemId).OfType<SaleLine>().Select(l => l.Sale));
+                var lines = _store.ReadItem(scope, itemId);
+                existing.AddRange(lines.OfType<SaleLine>().Select(l => l.Sale));
+                rolled.UnionWith(lines.OfType<DayLine>()
+                    .Where(d => d.Rollup.Kind == RollupKind.Sales)
+                    .Select(d => (itemId, d.Rollup.Quality, d.Rollup.Day)));
             }
             catch (Exception ex)
             {
@@ -182,7 +187,10 @@ public sealed class CaptureIngest : ICaptureSink
             }
         }
 
-        var sales = CaptureMapper.MapHistory(history, now, existing, settings, watched);
+        // A rolled-up day keeps no single sales to match against, so what the board shows for it again would be added to the
+        // rollup a second time. Such a day is left as it is (the past-sales writer's rule, review2 R4).
+        var sales = CaptureMapper.MapHistory(history, now, existing, settings, watched)
+            .Where(s => !rolled.Contains((s.ItemId, s.Quality, DateOnly.FromDateTime(s.SoldAt.UtcDateTime))));
         foreach (var byItem in sales.Where(s => !failed.Contains(s.ItemId)).GroupBy(s => s.ItemId))
         {
             var additions = byItem.Select(s => (HistoryLine)new SaleLine(s)).ToList();

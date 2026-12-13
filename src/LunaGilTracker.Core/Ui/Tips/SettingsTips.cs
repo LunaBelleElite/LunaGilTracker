@@ -7,7 +7,10 @@ public static class SettingsTips
     public const string MedianWindowDays = "How many past days are used to work out the usual (middle) price, not counting today. More days is steadier; fewer follows the market faster.";
 
     /// <summary>The minimum days input.</summary>
-    public const string MinDays = "How many of those days must have a stored price before the price is compared with the usual one. A price at or below your target is flagged either way.";
+    public const string MinDays = "Days with a stored price needed before comparing. Keep it at or below the days used. A price at or below your target is flagged either way.";
+
+    /// <summary>The warning under the minimum days input.</summary>
+    public const string MinDaysWarning = "With fewer days used than days needed, prices are never compared with the usual one. Targets still work. Nothing is changed for you.";
 
     /// <summary>The percent below typical input.</summary>
     public const string PercentBelow = "How far below the usual price, in percent, a price must be to count as on sale. A lower number flags more items.";
@@ -113,4 +116,19 @@ public static class SettingsTips
 
     /// <summary>The discovery log line (added 2026-12-12).</summary>
     public const string DiscoveryCount = "Lines in this character's discovery log, at most 200. Each notes message numbers and the gil change beside something unexplained, never names or text.";
+
+    /// <summary>The heading of the price alerts group: when an alert comes and when the same one comes again.</summary>
+    public const string AlertsHeading = "After a price check you start. Once per item, quality and market until the price drops more, your target changes, it goes above and hits again, or you reload.";
+
+    /// <summary>The alert chat line checkbox.</summary>
+    public const string AlertChatLine = "After a price check you start, each new alert writes a chat line saying which item hit your target and where. The line stays in your chat log.";
+
+    /// <summary>The alert banner checkbox.</summary>
+    public const string AlertToast = "After a price check you start, a new alert shows a banner in the middle of the screen that fades by itself. Several at once share one banner.";
+
+    /// <summary>The alert sound checkbox.</summary>
+    public const string AlertSound = "After a price check you start, a new alert plays a game chat sound. Several new alerts at once play it only once.";
+
+    /// <summary>The test alert button.</summary>
+    public const string TestAlert = "Sends a made-up sample, marked as a test, through whichever of the three switches above are on. It does not count as a real alert.";
 }

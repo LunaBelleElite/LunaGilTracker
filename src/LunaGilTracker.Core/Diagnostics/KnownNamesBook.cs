@@ -48,6 +48,35 @@ public static class KnownNamesBook
         }
     }
 
+    /// <summary>
+    /// Whether the text holds something <see cref="Parse"/> would silently drop: not JSON, a root that is not an object, or a
+    /// name list that is not a list. A blank text, a null list and a null item are not damage (OI-139).
+    /// </summary>
+    /// <param name="text">The text, or null.</param>
+    /// <returns>True when the file should be kept aside before it is written over.</returns>
+    public static bool IsDamaged(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            return doc.RootElement.ValueKind != JsonValueKind.Object
+                || NotAList(doc.RootElement, "characters")
+                || NotAList(doc.RootElement, "retainers");
+        }
+        catch (JsonException)
+        {
+            return true;
+        }
+
+        static bool NotAList(JsonElement root, string property) =>
+            root.TryGetProperty(property, out var value) && value.ValueKind is not (JsonValueKind.Array or JsonValueKind.Null);
+    }
+
     /// <summary>The file text.</summary>
     /// <param name="names">The names.</param>
     /// <returns>The text.</returns>

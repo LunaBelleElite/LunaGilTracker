@@ -3,6 +3,7 @@ using Dalamud.Game.Inventory;
 using Dalamud.Game.Inventory.InventoryEventArgTypes;
 using Dalamud.Plugin.Services;
 using LunaGilTracker.Core.Abstractions;
+using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Ledger.Abstractions;
 using LunaGilTracker.Core.Ledger.Model;
 
@@ -10,7 +11,8 @@ namespace LunaGilTracker.Adapters;
 
 /// <summary>
 /// Reads the player's gil and the context condition flags and reports them to the ledger sink: a baseline on login,
-/// a reading on every currency change and territory change, and a logout notice. No decisions are made here.
+/// a reading on every currency change and territory change, and at logout a last reading and a logout notice. No decisions
+/// are made here.
 /// </summary>
 public sealed class GilWatcher : IDisposable
 {
@@ -94,13 +96,38 @@ public sealed class GilWatcher : IDisposable
     {
         try
         {
+            var at = _clock.UtcNow;
+
+            // OI-113: the logout snapshot repeats the last reading, so a change nobody has read yet is sent first.
+            if (!_needBaseline)
+            {
+                SendGilAtLogout(at);
+            }
+
             _needBaseline = false;
             _lastContext.Clear();
-            _sink.CharacterLoggedOut(_clock.UtcNow);
+            _sink.CharacterLoggedOut(at);
         }
         catch (Exception ex)
         {
             LogOnce("logout", ex);
+        }
+    }
+
+    // Its own try: a read that fails here must not stop the logout notice. A 0 is not sent either, because the currency
+    // container may already be emptied at logout.
+    private void SendGilAtLogout(DateTimeOffset at)
+    {
+        try
+        {
+            if (ReadGil() is { } gil && gil > 0)
+            {
+                _sink.GilObserved(gil, at);
+            }
+        }
+        catch (Exception ex)
+        {
+            LogOnce("logout gil", ex);
         }
     }
 
@@ -242,7 +269,7 @@ public sealed class GilWatcher : IDisposable
     {
         if (Interlocked.Exchange(ref _logged, 1) == 0)
         {
-            _log.Error(ex, "[LGT] gil watcher failed on {What} (further failures are not logged)", what);
+            _log.Error("[LGT] gil watcher failed on {What}: {Error} (further failures are not logged)", what, LogScrub.Error(ex));
         }
     }
 }

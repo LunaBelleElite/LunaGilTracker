@@ -63,8 +63,37 @@ public static class RetainerGilView
     }
 
     /// <summary>
+    /// The snapshots left after the player forgets one retainer (OI-151): that record goes, and so does every older copy
+    /// that was hidden only because of it (see <see cref="IsRepeat"/>), so forgetting never makes a new row appear. A copy
+    /// another remaining record still hides stays. An unknown key keeps everything.
+    /// </summary>
+    /// <param name="snapshots">The stored snapshots.</param>
+    /// <param name="key">The key of the retainer to forget.</param>
+    /// <returns>The snapshots to keep.</returns>
+    public static IReadOnlyList<RetainerSnapshot> Without(IReadOnlyList<RetainerSnapshot> snapshots, Guid key)
+    {
+        var left = snapshots.Where(s => s.RetainerKey != key).ToList();
+        if (left.Count == snapshots.Count)
+        {
+            return snapshots;
+        }
+
+        // Repeated, because removing one hidden copy can uncover an older one that only that copy hid.
+        List<RetainerSnapshot> uncovered;
+        do
+        {
+            uncovered = left.Where(s => IsRepeat(s, snapshots) && !IsRepeat(s, left)).ToList();
+            left.RemoveAll(uncovered.Contains);
+        }
+        while (uncovered.Count > 0);
+
+        return left;
+    }
+
+    /// <summary>
     /// True when a snapshot with no name and no id is most likely an older look at a retainer another snapshot describes:
-    /// a snapshot with an identity, seen at the same time or later, shares at least one identical listing with it or holds
+    /// a snapshot with an identity, seen at the same time or later, shares at least two identical listings with it, or all of
+    /// this snapshot's listings (at least one), or holds
     /// exactly the same gil above zero; or another snapshot with no identity, seen later (or at the same time with a greater key),
     /// holds exactly the same known gil and shares at least one identical listing with it. A snapshot with an identity is
     /// never a repeat.
@@ -81,10 +110,17 @@ public static class RetainerGilView
     // 2026-12-12 (field defect, was: the rows still showed both and only the total left it out): the rows leave it out too.
     // Review follow-up C4 (2026-12-12, was: any equal gil, zero included): zero gil is common to many retainers, so the
     // gil-only branch needs gil above zero; a zero-gil record needs a shared listing.
+    // OI-115 (2026-12-12, was: one shared listing): a common stack two retainers both list hid a whole nameless retainer.
     private static bool IsNamedLaterLook(RetainerSnapshot legacy, RetainerSnapshot named) =>
         RetainerIdentity.Has(named.RetainerName, named.RetainerId)
         && named.LastSeen >= legacy.LastSeen
-        && (named.Listings.Any(legacy.Listings.Contains) || (named.Gil is { } gil && gil > 0 && gil == legacy.Gil));
+        && (HoldsEnoughListings(legacy, named) || (named.Gil is { } gil && gil > 0 && gil == legacy.Gil));
+
+    private static bool HoldsEnoughListings(RetainerSnapshot legacy, RetainerSnapshot named)
+    {
+        var shared = legacy.Listings.Count(named.Listings.Contains);
+        return shared >= 2 || (shared > 0 && shared == legacy.Listings.Count);
+    }
 
     // Field defect (2026-12-12): one retainer looked at again and again without a name was stored as many records with the
     // same gil. Among identity-less records holding the same known gil and sharing a listing only the newest counts.

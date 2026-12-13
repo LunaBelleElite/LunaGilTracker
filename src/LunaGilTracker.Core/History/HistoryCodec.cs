@@ -56,7 +56,10 @@ public sealed record HistoryReadResult(
 /// A field that is null is left out; an absent optional field reads as null.</para>
 /// <para><c>snap</c> (<see cref="SnapLine"/>): required <c>q</c> (quality), <c>src</c> (<see cref="SnapshotSource"/>),
 /// <c>at</c> (CapturedAt); optional <c>dt</c> (DataTime), <c>min</c>, <c>minDc</c>, <c>minRg</c> (whole gil), <c>avg</c>,
-/// <c>spd</c> (numbers), <c>n</c> (listing count). The scope and item come from the header, not from the line.</para>
+/// <c>spd</c> (numbers), <c>n</c> (listing count), <c>dtStandIn</c> (<see cref="PriceSnapshot.DataTimeIsStandIn"/>,
+/// written only when true; an older build ignores it), <c>minDcW</c>, <c>minRgW</c>
+/// (<see cref="PriceSnapshot.MinListingDataCenterWorldId"/>, <see cref="PriceSnapshot.MinListingRegionWorldId"/>; an older
+/// build ignores them and drops them when it rewrites the file). The scope and item come from the header, not from the line.</para>
 /// <para><c>sale</c> (<see cref="SaleLine"/>): required <c>q</c>, <c>at</c> (SoldAt), <c>price</c>, <c>qty</c>, <c>cap</c> (CapturedAt);
 /// optional <c>src</c> (a <see cref="SaleSource"/> name; absent means InGame).</para>
 /// <para><c>day</c> (<see cref="DayLine"/>): required <c>q</c>, <c>rk</c> (<see cref="RollupKind"/>), <c>day</c>
@@ -250,12 +253,20 @@ public static class HistoryCodec
             || !Opt(o, "minRg", Lng, out var minRg)
             || !Opt(o, "avg", Dbl, out var avg)
             || !Opt(o, "spd", Dbl, out var spd)
-            || !Opt(o, "n", Int, out var n))
+            || !Opt(o, "n", Int, out var n)
+            || !Opt(o, "dtStandIn", Bool, out var standIn)
+            || !Opt(o, "minDcW", UInt, out var minDcWorld)
+            || !Opt(o, "minRgW", UInt, out var minRgWorld))
         {
             return null;
         }
 
-        return new SnapLine(new PriceSnapshot(new PriceKey(scope, itemId, q), src, at, dt, min, minDc, minRg, avg, spd, n));
+        return new SnapLine(new PriceSnapshot(new PriceKey(scope, itemId, q), src, at, dt, min, minDc, minRg, avg, spd, n)
+        {
+            DataTimeIsStandIn = standIn ?? false,
+            MinListingDataCenterWorldId = minDcWorld,
+            MinListingRegionWorldId = minRgWorld,
+        });
     }
 
     private static HistoryLine? ReadSale(System.Text.Json.JsonElement o, MarketScope scope, uint itemId, Quality q)
@@ -347,6 +358,9 @@ public static class HistoryCodec
     private static int? Int(System.Text.Json.JsonElement o, string name) =>
         o.TryGetProperty(name, out var p) && p.ValueKind == System.Text.Json.JsonValueKind.Number && p.TryGetInt32(out var v) ? v : null;
 
+    private static uint? UInt(System.Text.Json.JsonElement o, string name) =>
+        o.TryGetProperty(name, out var p) && p.ValueKind == System.Text.Json.JsonValueKind.Number && p.TryGetUInt32(out var v) ? v : null;
+
     private static double? Dbl(System.Text.Json.JsonElement o, string name) =>
         o.TryGetProperty(name, out var p) && p.ValueKind == System.Text.Json.JsonValueKind.Number && p.TryGetDouble(out var v) ? v : null;
 
@@ -394,9 +408,12 @@ public static class HistoryCodec
                 w.WriteString("src", s.Source.ToString());
                 w.WriteString("at", T(s.CapturedAt));
                 if (s.DataTime is { } dt) { w.WriteString("dt", T(dt)); }
+                if (s.DataTimeIsStandIn) { w.WriteBoolean("dtStandIn", true); }
                 if (s.MinListing is { } a) { w.WriteNumber("min", a); }
                 if (s.MinListingDataCenter is { } b) { w.WriteNumber("minDc", b); }
                 if (s.MinListingRegion is { } c) { w.WriteNumber("minRg", c); }
+                if (s.MinListingDataCenterWorldId is { } bw) { w.WriteNumber("minDcW", bw); }
+                if (s.MinListingRegionWorldId is { } cw) { w.WriteNumber("minRgW", cw); }
                 if (s.AverageSale is { } d) { w.WriteNumber("avg", d); }
                 if (s.SalesPerDay is { } e) { w.WriteNumber("spd", e); }
                 if (s.ListingCount is { } n) { w.WriteNumber("n", n); }

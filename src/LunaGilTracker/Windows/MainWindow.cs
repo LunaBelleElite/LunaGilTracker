@@ -6,8 +6,8 @@ using Dalamud.Interface.Windowing;
 using Dalamud.Plugin.Services;
 using LunaGilTracker.Core.Abstractions;
 using LunaGilTracker.Core.Backfill;
-using LunaGilTracker.Core.Cache;
 using LunaGilTracker.Core.CheckIn;
+using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Models;
 using LunaGilTracker.Core.Scope;
 using LunaGilTracker.Core.Settings;
@@ -49,6 +49,9 @@ public sealed class MainWindow : Window, IDisposable
     private readonly Action? _saveSettings;
     private readonly Action? _toggleLedger;
     private readonly Action<uint, Quality, string>? _openCrossWorld;
+    private readonly Action<IReadOnlyList<WatchEntry>, CheckInSummary, DateTimeOffset>? _onChecked;
+    private readonly ISalesHistoryQuery? _sales;
+    private bool _salesFailureLogged;
 
     // The question a Check press is waiting on (draw thread only). Nothing is sent until the flow reaches StartRun.
     private enum CheckStage
@@ -59,7 +62,6 @@ public sealed class MainWindow : Window, IDisposable
 
     private CheckStage _stage;
     private IReadOnlyList<WatchEntry> _flowEntries = Array.Empty<WatchEntry>();
-    private ForceSet _flowForce = ForceSet.None;
     private CheckInPlan? _flowPlan;
     private int _confirmTotal;
     private int _confirmCeiling;
@@ -79,7 +81,6 @@ public sealed class MainWindow : Window, IDisposable
     private readonly Dictionary<(MarketScope Scope, uint ItemId), (FetchFailureKind Kind, int? Http)> _failures = new();
 
     // Draw-thread state.
-    private bool _force;
     private bool _drewFailureLogged;
     private bool _refreshFailed;
     private bool _refreshFailureLogged;
@@ -124,6 +125,8 @@ public sealed class MainWindow : Window, IDisposable
     /// <param name="toggleLedger">Opens or closes the ledger window; when null the Ledger button is not drawn.</param>
     /// <param name="openCrossWorld">Opens the across-worlds window for an item and quality; when null the menu item is not drawn.</param>
     /// <param name="getTheme">Supplies the colour theme, read each frame; null means the default theme.</param>
+    /// <param name="sales">Stored past sales for the Last sale and Sales/day columns; null leaves them empty.</param>
+    /// <param name="onChecked">Told after a check has finished: the watch list as it was at the start, what the check did, and when it started. It must not block.</param>
     public MainWindow(
         CheckInService check,
         WatchListService watch,
@@ -139,7 +142,9 @@ public sealed class MainWindow : Window, IDisposable
         Action? saveSettings = null,
         Action? toggleLedger = null,
         Action<uint, Quality, string>? openCrossWorld = null,
-        Func<ThemeSettings>? getTheme = null)
+        Func<ThemeSettings>? getTheme = null,
+        ISalesHistoryQuery? sales = null,
+        Action<IReadOnlyList<WatchEntry>, CheckInSummary, DateTimeOffset>? onChecked = null)
         : base("Luna Gil Tracker: price watch list###LunaGilTrackerMain", ImGuiWindowFlags.None, false)
     {
         _getTheme = getTheme ?? (() => ThemeSettings.Default);
@@ -157,6 +162,8 @@ public sealed class MainWindow : Window, IDisposable
         _saveSettings = saveSettings;
         _toggleLedger = toggleLedger;
         _openCrossWorld = openCrossWorld;
+        _sales = sales;
+        _onChecked = onChecked;
 
         if (Enum.TryParse<WatchColumn>(settings.SortColumn, out var col) && Enum.IsDefined(col))
         {
@@ -222,7 +229,7 @@ public sealed class MainWindow : Window, IDisposable
             if (!_drewFailureLogged)
             {
                 _drewFailureLogged = true;
-                _log.Error(ex, "[LGT] main window draw failed (further draw failures are not logged)");
+                _log.Error("[LGT] main window draw failed: {Error} (further draw failures are not logged)", LogScrub.Error(ex));
             }
         }
     }
@@ -241,7 +248,7 @@ public sealed class MainWindow : Window, IDisposable
             if (!_refreshFailureLogged)
             {
                 _refreshFailureLogged = true;
-                _log.Error(ex, "[LGT] main window refresh failed (further refresh failures are not logged)");
+                _log.Error("[LGT] main window refresh failed: {Error} (further refresh failures are not logged)", LogScrub.Error(ex));
             }
         }
 
@@ -262,19 +269,11 @@ public sealed class MainWindow : Window, IDisposable
 
         _dirty = false;
         _lastRefresh = now;
-        var entries = _watch.Entries;
-        var force = _force ? ForceSet.All : ForceSet.None;
-        CheckPlan plan;
-        if (_running)
+        // Not while a check runs: the full plan reads the backfill state, which the running check is also using.
+        if (!_running)
         {
-            // The pure price plan only: the full plan reads the backfill state, which the running check is also using.
-            plan = _check.Plan(entries, force);
-        }
-        else
-        {
-            var full = _check.PlanCheck(entries, force);
+            var full = _check.PlanCheck(_watch.Entries);
             _lastPlan = full;
-            plan = full.Check;
             // The limiter's own line counts the data-center list too, so its parts always sum to the total.
             _summaryLine = string.IsNullOrEmpty(full.Verdict.SummaryLine)
                 ? UiText.BackfillSummaryLine(
@@ -282,26 +281,21 @@ public sealed class MainWindow : Window, IDisposable
                     full.Backfill.ListingRequests, full.Backfill.HistoryRequestCount, full.Backfill.FreshItems,
                     full.Backfill.DataCenterListRequests)
                 : full.Verdict.SummaryLine;
+            if (full.Check.Fresh.Count > 0)
+            {
+                _summaryLine += " " + UiText.RecheckWhenText(full.Check.Fresh);
+            }
         }
 
         // One cache per rebuild, so the status and the row builder do not each re-read the same history file.
         var reads = new MemoizingPriceQuery(_query);
-        var fresh = plan.Fresh.ToDictionary(f => (f.Scope, f.ItemId), f => f.Age);
         MarketScope? home = string.IsNullOrWhiteSpace(_world.HomeWorldName)
             ? null
             : new MarketScope(ScopeKind.World, _world.HomeWorldName!.Trim());
 
         RowCheckStatus? Status(WatchEntry e)
         {
-            DateTimeOffset? last = null;
-            if (fresh.TryGetValue((e.Scope, e.ItemId), out var age))
-            {
-                last = now - age;
-            }
-            else if (reads.GetLatest(e.Scope, e.ItemId) is { Source: SnapshotSource.UniversalisAggregated } l)
-            {
-                last = l.CapturedAt;
-            }
+            var last = _check.LastStored(e.Scope, e.ItemId);
 
             FetchFailureKind? kind = null;
             int? http = null;
@@ -327,8 +321,17 @@ public sealed class MainWindow : Window, IDisposable
 
         var rows = WatchRows.Build(
             reads, _names, now, home, Status, TimeSpan.FromHours(_settings.StaleAfterHours),
-            e => WatchListService.IsCrossWorld(e, _settings.TrackAcrossWorlds), PastNote);
+            e => WatchListService.IsCrossWorld(e, _settings.TrackAcrossWorlds), PastNote, _sales, LogSalesFailure);
         _rows = _sortColumn is { } c ? WatchSort.Sort(rows, c, _sortDescending) : WatchSort.Default(rows);
+    }
+
+    private void LogSalesFailure(Exception ex)
+    {
+        if (!_salesFailureLogged)
+        {
+            _salesFailureLogged = true;
+            _log.Error("[LGT] reading past sales failed: {Error} (further failures are not logged)", LogScrub.Error(ex));
+        }
     }
 
     private void DrawControls()
@@ -369,15 +372,6 @@ public sealed class MainWindow : Window, IDisposable
             ImGui.SameLine();
         }
 
-        var force = _force;
-        if (ImGui.Checkbox("Force", ref force))
-        {
-            _force = force;
-            _dirty = true;
-        }
-
-        Tip.Last(PriceTips.Force);
-
         ImGui.SameLine();
         if (ImGui.Button("Settings"))
         {
@@ -400,10 +394,10 @@ public sealed class MainWindow : Window, IDisposable
             }
         }
 
-        ImGui.TextUnformatted(_summaryLine);
+        ImGui.TextWrapped(_summaryLine);
         if (!running && _lastPlan is { ReachUnknown: true } unknown)
         {
-            ImGui.TextDisabled(OtherWorldsLaterText);
+            ImGui.TextDisabled(UiText.OtherWorldsLaterText);
         }
 
         if (running)
@@ -434,19 +428,16 @@ public sealed class MainWindow : Window, IDisposable
     }
 
     /// <summary>
-    /// Starts a check exactly as pressing Check prices does, including the force toggle. Does nothing while a check is
+    /// Starts a check exactly as pressing Check prices does. Does nothing while a check is
     /// already running. Call it only from a user action such as the check command.
     /// </summary>
     public void RunCheck() => StartCheck();
 
-    private void StartCheck() => BeginCheck(_watch.Entries.ToList(), _force ? ForceSet.All : ForceSet.None);
-
-    /// <summary>The note shown while a cross-world entry waits for Universalis's data-center list.</summary>
-    private const string OtherWorldsLaterText = "Other worlds are included from the next check.";
+    private void StartCheck() => BeginCheck(_watch.Entries.ToList());
 
     // Plans the check (no request is sent), then asks the over-ceiling confirmation when the total is
     // past the ceiling (no kind needs approval any more, 2026-12-12). Only StartRun sends anything.
-    private void BeginCheck(IReadOnlyList<WatchEntry> entries, ForceSet force)
+    private void BeginCheck(IReadOnlyList<WatchEntry> entries)
     {
         if (_running)
         {
@@ -454,10 +445,9 @@ public sealed class MainWindow : Window, IDisposable
         }
 
         _flowEntries = entries;
-        _flowForce = force;
         _resultLine = string.Empty;
         _stage = CheckStage.None;
-        _flowPlan = _check.PlanCheck(entries, force);
+        _flowPlan = _check.PlanCheck(entries);
         ContinueFlow();
     }
 
@@ -479,7 +469,7 @@ public sealed class MainWindow : Window, IDisposable
         }
 
         _stage = CheckStage.None;
-        StartRun(_flowEntries, _flowForce, new CheckConfirmation());
+        StartRun(_flowEntries, new CheckConfirmation());
     }
 
     private void DrawStagePrompt()
@@ -490,7 +480,7 @@ public sealed class MainWindow : Window, IDisposable
             if (ImGui.Button(UiText.OverCeilingSendLabel(_confirmTotal) + "##ceiling"))
             {
                 _stage = CheckStage.None;
-                StartRun(_flowEntries, _flowForce, new CheckConfirmation
+                StartRun(_flowEntries, new CheckConfirmation
                 {
                     ConfirmedRequests = _confirmTotal,
                 });
@@ -551,7 +541,7 @@ public sealed class MainWindow : Window, IDisposable
             var failedItems = summary.HistoryFailures.Select(f => f.Pair.ItemId).Distinct().Count();
             // Review2 A2 (2026-12-11): only pairs the run really sent count (skipped cross-world pairs and no-data items do not).
             var attempted = summary.HistoryPairsAttempted.Select(p => p.ItemId).Distinct().Count();
-            var written = summary.Cancelled || summary.StoppedBusy ? summary.HistoryPairsWritten : Math.Max(0, attempted - failedItems);
+            var written = summary.Cancelled || summary.StoppedBusy ? summary.HistoryItemsWritten : Math.Max(0, attempted - failedItems);
             FetchFailureKind? why = summary.HistoryFailures.Count > 0 ? summary.HistoryFailures[0].Kind : null;
             line = UiText.BackfillResultLine(
                 summary.ItemsRequested, summary.TotalRequestsSent, summary.RetryLargerSent, written, failedItems, why, summary.ItemsFresh);
@@ -560,6 +550,15 @@ public sealed class MainWindow : Window, IDisposable
                 line += " " + failedIds.Count.ToString(CultureInfo.InvariantCulture) + " had no price data ("
                     + UiText.FailureReason(summary.Failure ?? FetchFailureKind.NoData) + ").";
             }
+        }
+
+        // Items skipped as checked in the last 15 minutes: say so and when they can be checked again.
+        var fresh = summary.Plan.Fresh;
+        if (fresh.Count > 0 && !summary.Cancelled && !summary.NotSentOverCeiling)
+        {
+            line = summary.ItemsRequested == 0
+                ? UiText.SkippedText(fresh, nothingSent: true, countAlreadySaid: false)
+                : line + " " + UiText.SkippedText(fresh, nothingSent: false, countAlreadySaid: summary.TotalRequestsSent != summary.RequestsSent);
         }
 
         if (summary.StoppedBusy)
@@ -587,7 +586,7 @@ public sealed class MainWindow : Window, IDisposable
             line += " " + summary.WriteProblems.Count.ToString(CultureInfo.InvariantCulture) + " could not be saved (see the log).";
             foreach (var p in summary.WriteProblems)
             {
-                _log.Warning("[LGT] history write problem for {0} item {1}: {2}", p.Scope.Name, p.ItemId, p.Error ?? p.Outcome?.ToString() ?? "unknown");
+                _log.Warning("[LGT] history write problem for {0} item {1}: {2}", p.Scope.Name, p.ItemId, p.Error is { } error ? LogScrub.Paths(error) : p.Outcome?.ToString() ?? "unknown");
             }
         }
 
@@ -868,7 +867,7 @@ public sealed class MainWindow : Window, IDisposable
     {
         const ImGuiTableFlags flags = ImGuiTableFlags.Sortable | ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders
             | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollY | ImGuiTableFlags.SizingStretchProp;
-        if (!ImGui.BeginTable("##watch", 7, flags))
+        if (!ImGui.BeginTable("##watch2", 9, flags))
         {
             return;
         }
@@ -878,6 +877,8 @@ public sealed class MainWindow : Window, IDisposable
             ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch, 3f, (uint)WatchColumn.Item);
             ImGui.TableSetupColumn("Target", ImGuiTableColumnFlags.None, 1f, (uint)WatchColumn.Target);
             ImGui.TableSetupColumn("Current lowest", ImGuiTableColumnFlags.None, 1.6f, (uint)WatchColumn.Current);
+            ImGui.TableSetupColumn("Last sale", ImGuiTableColumnFlags.None, 1.5f, (uint)WatchColumn.LastSale);
+            ImGui.TableSetupColumn("Sales/day", ImGuiTableColumnFlags.None, 0.8f, (uint)WatchColumn.SalesPerDay);
             ImGui.TableSetupColumn("Typical", ImGuiTableColumnFlags.None, 1f, (uint)WatchColumn.Typical);
             ImGui.TableSetupColumn("Flag", ImGuiTableColumnFlags.None, 1.6f, (uint)WatchColumn.Flag);
             ImGui.TableSetupColumn("Data age", ImGuiTableColumnFlags.None, 0.9f, (uint)WatchColumn.DataAge);
@@ -912,6 +913,8 @@ public sealed class MainWindow : Window, IDisposable
         PriceTips.HeaderItem,
         PriceTips.HeaderTarget,
         PriceTips.HeaderCurrent,
+        PriceTips.HeaderLastSale,
+        PriceTips.HeaderSalesPerDay,
         PriceTips.HeaderTypical,
         PriceTips.HeaderFlag,
         PriceTips.HeaderDataAge,
@@ -999,13 +1002,19 @@ public sealed class MainWindow : Window, IDisposable
         ImGui.TextUnformatted(row.CurrentText);
 
         ImGui.TableSetColumnIndex(3);
+        ImGui.TextUnformatted(row.LastSaleText);
+
+        ImGui.TableSetColumnIndex(4);
+        ImGui.TextUnformatted(row.SalesPerDayText);
+
+        ImGui.TableSetColumnIndex(5);
         ImGui.TextUnformatted(row.TypicalText);
         if (row.TypicalTooltip is not null && ImGui.IsItemHovered())
         {
             Tip.Show(row.TypicalTooltip);
         }
 
-        ImGui.TableSetColumnIndex(4);
+        ImGui.TableSetColumnIndex(6);
         if (row.IsFlagged)
         {
             ImGui.TextColored(FlagColor, row.FlagText);
@@ -1020,7 +1029,7 @@ public sealed class MainWindow : Window, IDisposable
             Tip.Show(row.FlagTooltip);
         }
 
-        ImGui.TableSetColumnIndex(5);
+        ImGui.TableSetColumnIndex(7);
         if (row.IsStale)
         {
             ImGui.TextDisabled(row.DataAgeText);
@@ -1030,7 +1039,7 @@ public sealed class MainWindow : Window, IDisposable
             ImGui.TextUnformatted(row.DataAgeText);
         }
 
-        ImGui.TableSetColumnIndex(6);
+        ImGui.TableSetColumnIndex(8);
         ImGui.TextUnformatted(row.LastCheckedText);
     }
 
@@ -1147,10 +1156,10 @@ public sealed class MainWindow : Window, IDisposable
     }
 
     private void StartCheckOne(WatchEntry entry) =>
-        BeginCheck(new List<WatchEntry> { entry }, ForceSet.Of(new[] { (entry.Scope, entry.ItemId) }));
+        BeginCheck(new List<WatchEntry> { entry });
 
     // Sends the check. Reached only from BeginCheck's flow, after every question it raised has been answered.
-    private void StartRun(IReadOnlyList<WatchEntry> entries, ForceSet force, CheckConfirmation confirmation)
+    private void StartRun(IReadOnlyList<WatchEntry> entries, CheckConfirmation confirmation)
     {
         if (_running)
         {
@@ -1185,19 +1194,23 @@ public sealed class MainWindow : Window, IDisposable
         }
         catch (Exception ex)
         {
-            _log.Error(ex, "[LGT] world snapshot failed; the check reads the world live");
+            _log.Error("[LGT] world snapshot failed; the check reads the world live: {Error}", LogScrub.Error(ex));
         }
 
+        // The whole list, not only the entries being checked: two entries can share a price series and one alert.
+        var watched = _watch.Entries.ToArray();
+        var startedAt = _clock.UtcNow;
         _runTask = Task.Run(async () =>
         {
             try
             {
-                var summary = await _check.RunAsync(entries, force, confirmation, progress, world, cts.Token).ConfigureAwait(false);
+                var summary = await _check.RunAsync(entries, confirmation, progress, world, cts.Token).ConfigureAwait(false);
                 RecordOutcome(summary);
+                TellChecked(watched, summary, startedAt);
             }
             catch (Exception ex)
             {
-                _log.Error(ex, "[LGT] check failed");
+                _log.Error("[LGT] check failed: {Error}", LogScrub.Error(ex));
                 _resultLine = "The check failed unexpectedly. See the log.";
             }
             finally
@@ -1206,6 +1219,19 @@ public sealed class MainWindow : Window, IDisposable
                 _dirty = true;
             }
         });
+    }
+
+    // An alert failure must never turn a finished check into a failed one.
+    private void TellChecked(IReadOnlyList<WatchEntry> watched, CheckInSummary summary, DateTimeOffset startedAt)
+    {
+        try
+        {
+            _onChecked?.Invoke(watched, summary, startedAt);
+        }
+        catch (Exception ex)
+        {
+            _log.Error("[LGT] price alerts could not be started: {Error}", LogScrub.Error(ex));
+        }
     }
 
     private void DrawEditPopup()

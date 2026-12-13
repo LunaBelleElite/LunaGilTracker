@@ -51,6 +51,7 @@ public sealed class SettingsWindow : Window
     private readonly Func<string?, bool>? _startReport;
     private readonly Func<bool>? _reportRunning;
     private readonly Func<DiagnosticWriteResult?>? _lastReport;
+    private readonly Action? _testAlert;
     private string _reportNote = string.Empty;
     private DiagnosticWriteResult? _reportResult;
     private string? _reportStatus;
@@ -69,11 +70,13 @@ public sealed class SettingsWindow : Window
     /// <param name="startReport">Starts a diagnostic report with the player's note (made off the draw thread); false when one is already running. When null the Diagnostic report section is not drawn.</param>
     /// <param name="reportRunning">True while a report is being made; the button is disabled and the working text shown meanwhile.</param>
     /// <param name="lastReport">The newest finished report's result (where it went, or why it failed), or null.</param>
+    /// <param name="testAlert">Sends a sample price alert through the switches that are on; when null the button is not drawn.</param>
     public SettingsWindow(TrackerSettings settings, Action save, Func<LedgerSettings> getLedger, Action<LedgerSettings> setLedger, IPluginLog log,
         Func<ThemeSettings>? getTheme = null, Action<ThemeSettings>? setTheme = null,
         Func<IReadOnlyList<WorldChoice>>? getWorldChoices = null,
         Func<IReadOnlyList<RowEvidenceSummary>>? getEvidence = null, Func<int>? getDiscoveryCount = null,
-        Func<string?, bool>? startReport = null, Func<bool>? reportRunning = null, Func<DiagnosticWriteResult?>? lastReport = null)
+        Func<string?, bool>? startReport = null, Func<bool>? reportRunning = null, Func<DiagnosticWriteResult?>? lastReport = null,
+        Action? testAlert = null)
         : base("Luna Gil Tracker: settings###LGTSettings")
     {
         _settings = settings;
@@ -89,6 +92,7 @@ public sealed class SettingsWindow : Window
         _startReport = startReport;
         _reportRunning = reportRunning;
         _lastReport = lastReport;
+        _testAlert = testAlert;
         Size = new System.Numerics.Vector2(520, 560);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new System.Numerics.Vector2(360, 300), MaximumSize = new System.Numerics.Vector2(4000, 4000) };
@@ -108,7 +112,7 @@ public sealed class SettingsWindow : Window
             if (!_drawFailureLogged)
             {
                 _drawFailureLogged = true;
-                _log.Error(ex, "[LGT] Settings window theme push failed");
+                _log.Error("[LGT] Settings window theme push failed: {Error}", LogScrub.Error(ex));
             }
         }
     }
@@ -132,7 +136,7 @@ public sealed class SettingsWindow : Window
             if (!_drawFailureLogged)
             {
                 _drawFailureLogged = true;
-                _log.Error(ex, "[LGT] Settings window draw failed");
+                _log.Error("[LGT] Settings window draw failed: {Error}", LogScrub.Error(ex));
             }
         }
     }
@@ -155,11 +159,27 @@ public sealed class SettingsWindow : Window
         ImGui.Separator(); ImGui.TextUnformatted(SettingsLabels.OnSaleHeading);
         IntRow(SettingsLabels.MedianWindowDays, SettingsLabels.MedianWindowDaysId, _settings.MedianWindowDays, _defaults.MedianWindowDays, v => _settings.MedianWindowDays = v, SettingsTips.MedianWindowDays);
         IntRow(SettingsLabels.MinDays, SettingsLabels.MinDaysId, _settings.MinDays, _defaults.MinDays, v => _settings.MinDays = v, SettingsTips.MinDays);
+        DrawMinDaysWarning();
         DoubleRow(SettingsLabels.PercentBelow, SettingsLabels.PercentBelowId, _settings.PercentBelow * 100, _defaults.PercentBelow * 100, "%", v => _settings.PercentBelow = v / 100, SettingsTips.PercentBelow);
         DoubleRow(SettingsLabels.ThinSalesPerDay, SettingsLabels.ThinSalesPerDayId, _settings.ThinSalesPerDay, _defaults.ThinSalesPerDay, "", v => _settings.ThinSalesPerDay = v, SettingsTips.ThinSalesPerDay);
         DoubleRow(SettingsLabels.StaleAfterHours, SettingsLabels.StaleAfterHoursId, _settings.StaleAfterHours, _defaults.StaleAfterHours, "", v => _settings.StaleAfterHours = v, SettingsTips.StaleAfterHours);
         BoolRow(SettingsLabels.SuppressOnThinSales, SettingsLabels.SuppressOnThinSalesId, _settings.SuppressOnThinSales, _defaults.SuppressOnThinSales, v => _settings.SuppressOnThinSales = v, SettingsTips.SuppressOnThinSales);
         ComboRow(SettingsLabels.JudgeBy, SettingsLabels.JudgeById, JudgeByNames, (int)_settings.JudgeBy, (int)_defaults.JudgeBy, v => _settings.JudgeBy = (JudgeBy)v, SettingsTips.JudgeBy);
+
+        ImGui.Separator(); ImGui.TextUnformatted(SettingsLabels.AlertsHeading);
+        Tip(SettingsTips.AlertsHeading);
+        BoolRow(SettingsLabels.AlertChatLine, nameof(TrackerSettings.AlertChatLine), _settings.AlertChatLine, _defaults.AlertChatLine, v => _settings.AlertChatLine = v, SettingsTips.AlertChatLine);
+        BoolRow(SettingsLabels.AlertToast, nameof(TrackerSettings.AlertToast), _settings.AlertToast, _defaults.AlertToast, v => _settings.AlertToast = v, SettingsTips.AlertToast);
+        BoolRow(SettingsLabels.AlertSound, nameof(TrackerSettings.AlertSound), _settings.AlertSound, _defaults.AlertSound, v => _settings.AlertSound = v, SettingsTips.AlertSound);
+        if (_testAlert is not null)
+        {
+            if (ImGui.Button(SettingsLabels.TestAlert + "##alerts"))
+            {
+                _testAlert();
+            }
+
+            Tip(SettingsTips.TestAlert);
+        }
 
         ImGui.Separator(); ImGui.TextUnformatted(SettingsLabels.HistoryHeading);
         IntRow(SettingsLabels.FullResolutionDays, SettingsLabels.FullResolutionDaysId, _settings.FullResolutionDays, _defaults.FullResolutionDays, v => _settings.FullResolutionDays = v, SettingsTips.FullResolutionDays);
@@ -172,6 +192,27 @@ public sealed class SettingsWindow : Window
         DrawBackfill();
         DrawLedger();
         DrawDiagnostics();
+    }
+
+    private void DrawMinDaysWarning()
+    {
+        var warning = SettingsLabels.MinDaysWarning(_settings.MinDays, _settings.MedianWindowDays);
+        if (warning is null)
+        {
+            return;
+        }
+
+        ImGui.PushStyleColor(ImGuiCol.Text, ThemeResolver.Resolve(CurrentTheme()).Loss);
+        try
+        {
+            ImGui.TextWrapped(warning);
+        }
+        finally
+        {
+            ImGui.PopStyleColor();
+        }
+
+        Tip(SettingsTips.MinDaysWarning);
     }
 
     private const string DefaultWorldLabel = "Default world";

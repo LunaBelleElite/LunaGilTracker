@@ -1,5 +1,6 @@
 using Dalamud.Plugin.Services;
 using LunaGilTracker.Core.Abstractions;
+using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Ledger.Discovery;
 using LunaGilTracker.Core.Ledger.Model;
 using LunaGilTracker.Core.Ledger.Storage;
@@ -132,7 +133,7 @@ public sealed class MessageCandidateFileStore : IMessageCandidateStore
         }
         else
         {
-            _log.Error(ex, "[LGT] {What} (further failures of this kind are not logged)", line);
+            _log.Error("[LGT] {What}: {Error} (further failures of this kind are not logged)", line, LogScrub.Error(ex));
         }
     }
 }

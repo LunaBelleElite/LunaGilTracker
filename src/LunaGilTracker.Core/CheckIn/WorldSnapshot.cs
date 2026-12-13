@@ -5,7 +5,7 @@ namespace LunaGilTracker.Core.CheckIn;
 
 /// <summary>
 /// An immutable copy of the game's world data, taken once on the caller's own thread (the game's framework thread) and
-/// handed to <see cref="CheckInService.RunAsync(IReadOnlyList{WatchEntry}, Cache.ForceSet, CheckConfirmation, IProgress{CheckProgress}?, WorldSnapshot?, System.Threading.CancellationToken)"/>.
+/// handed to <see cref="CheckInService.RunAsync(IReadOnlyList{WatchEntry}, CheckConfirmation, IProgress{CheckProgress}?, WorldSnapshot?, System.Threading.CancellationToken)"/>.
 /// A run given one reads neither the live world source nor the home-world delegate at all, so nothing is read from the
 /// thread pool after the run's first wait. Take it with <see cref="CheckInService.SnapshotWorld"/>.
 /// </summary>

@@ -1,5 +1,6 @@
 using Dalamud.Plugin.Services;
 using LunaGilTracker.Core.Abstractions;
+using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Ledger.Abstractions;
 using LunaGilTracker.Core.Ledger.Balance;
 using LunaGilTracker.Core.Ledger.Model;
@@ -215,7 +216,7 @@ public sealed class GilSnapshotFileStore : IGilSnapshotStore
         }
         else
         {
-            _log.Error(ex, "[LGT] {What} (further failures of this kind are not logged)", what);
+            _log.Error("[LGT] {What}: {Error} (further failures of this kind are not logged)", what, LogScrub.Error(ex));
         }
     }
 

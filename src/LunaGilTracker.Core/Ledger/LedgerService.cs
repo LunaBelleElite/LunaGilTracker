@@ -1,3 +1,4 @@
+using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Ledger.Abstractions;
 using LunaGilTracker.Core.Ledger.Accounting;
 using LunaGilTracker.Core.Ledger.Balance;
@@ -5,6 +6,7 @@ using LunaGilTracker.Core.Ledger.Discovery;
 using LunaGilTracker.Core.Ledger.Evidence;
 using LunaGilTracker.Core.Ledger.Inference;
 using LunaGilTracker.Core.Ledger.Model;
+using LunaGilTracker.Core.Ledger.Retainers;
 using LunaGilTracker.Core.Ledger.Views;
 
 namespace LunaGilTracker.Core.Ledger;
@@ -298,6 +300,16 @@ public sealed class LedgerService : ILedgerSink
     /// <param name="at">When the retainer was left (UTC).</param>
     public void CloseRetainerVisit(DateTimeOffset at) => Push(new RetainerCloseEvent(at));
 
+    /// <summary>
+    /// The player asked to forget one stored retainer of the logged-in character, for example a dismissed one (OI-151). At the
+    /// next drain its record, and the older copies hidden only because of it (<see cref="RetainerGilView.Without"/>), leave
+    /// the retainer list and the retainer file. Ledger entries are not touched. A retainer seen again is stored as new. Nothing
+    /// happens for an unknown key, with nobody logged in or on a read-only ledger. It works with capture switched off, since
+    /// it is the player's own action. Never throws.
+    /// </summary>
+    /// <param name="retainerKey">The key of the retainer.</param>
+    public void ForgetRetainer(Guid retainerKey) => Push(new ForgetRetainerEvent(retainerKey));
+
     private void Push(object? evt)
     {
         try
@@ -334,6 +346,13 @@ public sealed class LedgerService : ILedgerSink
         if (character is null)
         {
             Say(_debug, $"[LGT] ledger event dropped: no character is logged in ({evt.GetType().Name})");
+            return;
+        }
+
+        // OI-151: before the capture switch below, because this is the player's click and not something captured.
+        if (evt is ForgetRetainerEvent forget)
+        {
+            Forget(character.Value, forget.RetainerKey);
             return;
         }
 
@@ -665,6 +684,26 @@ public sealed class LedgerService : ILedgerSink
         }
     }
 
+    private void Forget(CharacterKey character, Guid retainerKey)
+    {
+        if (_readOnly.Contains(character))
+        {
+            return;
+        }
+
+        var before = _retainers.Snapshots;
+        var after = RetainerGilView.Without(before, retainerKey);
+        if (after.Count == before.Count)
+        {
+            return;
+        }
+
+        _retainers.Load(after);
+        PublishRetainers(clear: false);
+        TrySaveSnapshots(character, 0);
+        Say(_info, $"[LGT] a retainer was forgotten on request ({before.Count - after.Count} stored record(s) removed)");
+    }
+
     private void NoteRetainerActivity(DateTimeOffset at)
     {
         _retainerWatch = true;
@@ -783,7 +822,7 @@ public sealed class LedgerService : ILedgerSink
         return result;
     }
 
-    private static bool Compared(LedgerEntry e, bool vendor) =>
+    internal static bool Compared(LedgerEntry e, bool vendor) =>
         e.Revision == 1 && !e.Deleted && e.Source == LedgerSource.Auto
         && e.LogMessageId is { } id && RowEvidenceScope.Counts(id)
         && (vendor
@@ -1185,7 +1224,7 @@ public sealed class LedgerService : ILedgerSink
     private void Failed(string what, Exception ex)
     {
         _errors++;
-        _firstError ??= $"{what}: {ex.GetType().Name}: {ex.Message}";
+        _firstError ??= $"{what}: {LogScrub.Error(ex)}";
     }
 
     private void AddProblem(string line)
@@ -1217,6 +1256,8 @@ public sealed class LedgerService : ILedgerSink
     private sealed record LogoutEvent(DateTimeOffset At);
 
     private sealed record RetainerCloseEvent(DateTimeOffset At);
+
+    private sealed record ForgetRetainerEvent(Guid RetainerKey);
 
     private sealed record GilEvent(long Gil, DateTimeOffset At);
 

@@ -62,6 +62,9 @@ public sealed record CheckInSummary(
     public IReadOnlyList<(string DataCenter, FetchFailureKind Kind)> ListingFailures { get; init; } =
         Array.Empty<(string DataCenter, FetchFailureKind Kind)>();
 
+    /// <summary>The (data center, item) pairs whose listings request was sent and answered with an entry for the item.</summary>
+    public IReadOnlyList<(string DataCenter, uint ItemId)> ListingsSeen { get; init; } = Array.Empty<(string DataCenter, uint ItemId)>();
+
     /// <summary>Past-sales requests sent, larger retries included (a 429 or 5xx retry is not counted again).</summary>
     public int HistoryRequestsSent { get; init; }
 
@@ -102,6 +105,9 @@ public sealed record CheckInSummary(
     /// <summary>(Scope, item) pairs whose scope has no name: nothing was asked for them ("scope name missing").</summary>
     public IReadOnlyList<(MarketScope Scope, uint ItemId)> ScopeNameMissing { get; init; } = Array.Empty<(MarketScope Scope, uint ItemId)>();
 
+    /// <summary>Items whose past sales were written for every request sent for them.</summary>
+    public int HistoryItemsWritten { get; init; }
+
     /// <summary>Every request sent: prices, the data-center list, listings and past sales.</summary>
     public int TotalRequestsSent => RequestsSent + DataCenterListRequestsSent + ListingRequestsSent + HistoryRequestsSent;
 }
@@ -137,6 +143,11 @@ public sealed class CheckInService
     private IReadOnlyList<DataCenterInfo>? _knownList;
     private DateTimeOffset _knownListAt;
     private int _listFetches;
+    // What was asked for lately, whether or not anything came back (a failed or busy request starts the wait too).
+    private readonly AskBook _asks;
+    private FetchFailureKind? _listFailure;
+    // The past-sales record last read or saved; immutable and swapped whole, so the draw thread reads it without a lock.
+    private volatile BackfillState _record = BackfillState.Empty;
 
     /// <summary>
     /// The last non-empty data-center list this service fetched, whatever its age, or null when it has fetched none.
@@ -149,13 +160,14 @@ public sealed class CheckInService
     /// <param name="writer">The history writer.</param>
     /// <param name="guard">The file guard, or null for a store with no file-safety side.</param>
     /// <param name="index">The newest-stamp index, updated after each write.</param>
-    /// <param name="clock">The clock used to judge freshness.</param>
+    /// <param name="clock">The clock used to judge how long ago an item was asked for.</param>
     /// <param name="settings">Supplies the current settings.</param>
     /// <param name="homeWorldId">
     /// Supplies the home world id, or null when unknown. Used for a world entry's DataTime only when there is no world list
     /// (no <paramref name="backfill"/> world data); otherwise each world entry's own world id is resolved from that list.
     /// </param>
     /// <param name="backfill">What the listings and past-sales phases need, or null for prices only (v0.1 behaviour).</param>
+    /// <param name="askStore">Where recent requests are remembered across a restart, or null for this session only.</param>
     /// <exception cref="ArgumentException">Backfill options were given but neither <paramref name="guard"/> nor their store is a file guard.</exception>
     public CheckInService(
         IUniversalisClient client,
@@ -165,7 +177,8 @@ public sealed class CheckInService
         IClock clock,
         Func<RuleSettings> settings,
         Func<uint?> homeWorldId,
-        CheckInBackfillOptions? backfill = null)
+        CheckInBackfillOptions? backfill = null,
+        IAskStore? askStore = null)
     {
         _client = client;
         _writer = writer;
@@ -175,6 +188,7 @@ public sealed class CheckInService
         _settings = settings;
         _homeWorldId = homeWorldId;
         _backfill = backfill;
+        _asks = new AskBook(clock, askStore);
         if (backfill is not null)
         {
             _backfillGuard = guard ?? backfill.Store as IHistoryFileGuard
@@ -196,30 +210,44 @@ public sealed class CheckInService
     /// writes nothing else.
     /// </summary>
     /// <param name="entries">The watch entries.</param>
-    /// <param name="force">What to force past the cache window.</param>
     /// <returns>The plan and its limiter verdict.</returns>
-    public CheckInPlan PlanCheck(IReadOnlyList<WatchEntry> entries, ForceSet force) =>
-        BuildPlan(entries, force, LiveWorld()).Plan;
+    public CheckInPlan PlanCheck(IReadOnlyList<WatchEntry> entries) =>
+        BuildPlan(entries, LiveWorld()).Plan;
+
+    /// <summary>
+    /// The first day the last full download of past sales covered for this world and item, from the past-sales record this
+    /// service last read or saved; null when there is none. Reads nothing.
+    /// </summary>
+    /// <param name="world">The world name.</param>
+    /// <param name="itemId">The item.</param>
+    /// <returns>The day, or null.</returns>
+    public DateOnly? CoveredSince(string world, uint itemId) => _record.CoveredSince(world, itemId);
+
+    /// <summary>When this scope and item was last looked up and stored, or null.</summary>
+    /// <param name="scope">The scope.</param>
+    /// <param name="itemId">The item.</param>
+    /// <returns>The time.</returns>
+    public DateTimeOffset? LastStored(MarketScope scope, uint itemId) => _index.Find(scope, itemId);
 
     /// <summary>Plans a check-in without touching the network or the store.</summary>
     /// <param name="entries">The watch entries.</param>
-    /// <param name="force">What to force past the cache window.</param>
     /// <returns>The plan.</returns>
-    public CheckPlan Plan(IReadOnlyList<WatchEntry> entries, ForceSet force) =>
-        CacheEvaluator.Plan(entries, _index.Newest, _clock.UtcNow, force, _settings().CacheWindow);
+    public CheckPlan Plan(IReadOnlyList<WatchEntry> entries)
+    {
+        var now = _clock.UtcNow;
+        return CacheEvaluator.Plan(entries, _asks.Stored(_index.Newest, now), now, _asks.Times(now));
+    }
 
     /// <summary>Runs a check-in with no confirmation. A cancel is reported in the summary, not thrown.</summary>
     /// <param name="entries">The watch entries.</param>
-    /// <param name="force">What to force past the cache window.</param>
     /// <param name="progress">Progress over the whole plan (requests done of requests planned).</param>
     /// <param name="ct">Cancellation.</param>
     /// <returns>The summary.</returns>
     public Task<CheckInSummary> RunAsync(
         IReadOnlyList<WatchEntry> entries,
-        ForceSet force,
         IProgress<FetchProgress>? progress,
         CancellationToken ct) =>
-        RunAsync(entries, force, CheckConfirmation.None, progress is null ? null : new PlainProgress(progress), ct);
+        RunAsync(entries, CheckConfirmation.None, progress is null ? null : new PlainProgress(progress), ct);
 
     /// <summary>
     /// Runs a whole check in order: the data-center list (when the plan has it), aggregated prices exactly as v0.1, then
@@ -231,29 +259,26 @@ public sealed class CheckInService
     /// not counted again. A cancel is reported in the summary, not thrown.
     /// </summary>
     /// <param name="entries">The watch entries.</param>
-    /// <param name="force">What to force past the cache window.</param>
     /// <param name="confirmation">The user's answers to the over-ceiling prompt.</param>
     /// <param name="progress">Progress over the whole plan, with the phase, item and data center.</param>
     /// <param name="ct">Cancellation.</param>
     /// <returns>The summary.</returns>
     public Task<CheckInSummary> RunAsync(
         IReadOnlyList<WatchEntry> entries,
-        ForceSet force,
         CheckConfirmation confirmation,
         IProgress<CheckProgress>? progress,
         CancellationToken ct) =>
-        RunAsync(entries, force, confirmation, progress, null, ct);
+        RunAsync(entries, confirmation, progress, null, ct);
 
     /// <summary>Takes a <see cref="WorldSnapshot"/> of the world data and the home world id now, on the calling thread.</summary>
     /// <returns>The snapshot to pass to a run.</returns>
     public WorldSnapshot SnapshotWorld() => WorldSnapshot.Take(_backfill?.World, _homeWorldId());
 
     /// <summary>
-    /// As <see cref="RunAsync(IReadOnlyList{WatchEntry}, ForceSet, CheckConfirmation, IProgress{CheckProgress}?, CancellationToken)"/>,
+    /// As <see cref="RunAsync(IReadOnlyList{WatchEntry}, CheckConfirmation, IProgress{CheckProgress}?, CancellationToken)"/>,
     /// with world data taken beforehand on the caller's thread.
     /// </summary>
     /// <param name="entries">The watch entries.</param>
-    /// <param name="force">What to force past the cache window.</param>
     /// <param name="confirmation">The user's answers to the over-ceiling prompt.</param>
     /// <param name="progress">Progress over the whole plan, with the phase, item and data center.</param>
     /// <param name="world">The world data for the whole run, or null to read the live source.</param>
@@ -261,7 +286,6 @@ public sealed class CheckInService
     /// <returns>The summary.</returns>
     public async Task<CheckInSummary> RunAsync(
         IReadOnlyList<WatchEntry> entries,
-        ForceSet force,
         CheckConfirmation confirmation,
         IProgress<CheckProgress>? progress,
         WorldSnapshot? world,
@@ -269,7 +293,7 @@ public sealed class CheckInService
     {
         // Sweep P2 (2026-12-12): with a snapshot, every world read of this run comes from it, never from the live source.
         var worldRead = world is null ? LiveWorld() : FromSnapshot(world);
-        var ctx = BuildPlan(entries, force, worldRead);
+        var ctx = BuildPlan(entries, worldRead);
         var full = ctx.Plan;
         var plan = full.Check;
         var run = new RunState(full.Backfill.TotalRequests, progress);
@@ -288,7 +312,7 @@ public sealed class CheckInService
             {
                 // Review R9: the list arrived in this check, so plan again with the real reach. The price plan is kept as is
                 // (nothing has been sent for it yet). The list request already sent counts toward the ceiling.
-                var next = BuildPlan(entries, force, worldRead, plan);
+                var next = BuildPlan(entries, worldRead, plan);
                 var total = run.ListSent + next.Plan.Backfill.TotalRequests;
                 if (total <= next.Settings.RequestCeiling || confirmation.ConfirmedRequests >= total)
                 {
@@ -305,7 +329,7 @@ public sealed class CheckInService
             await AggregatedPhaseAsync(plan, run, worldRead, ct).ConfigureAwait(false);
             if (!run.Busy && crossOk)
             {
-                await ListingsPhaseAsync(work.Plan.Backfill, run, ct).ConfigureAwait(false);
+                await ListingsPhaseAsync(work.Plan.Backfill, run, worldRead, ct).ConfigureAwait(false);
             }
 
             if (!run.Busy)
@@ -350,35 +374,84 @@ public sealed class CheckInService
         {
             var scope = fetch.Scope;
             var relay = run.Progress is null ? null : new Relay(run.Progress, run.Done, run.Total);
-            await _client.GetAggregatedAsync(
-                fetch.ItemIds,
-                scope,
-                DataTimeWorldId(scope, world),
-                (chunk, token) =>
+            var answered = 0;
+            var announcing = _client as IRequestAnnouncingClient;
+            // The ids of the last request the client said it was sending (announcing clients only).
+            IReadOnlyList<uint> sent = Array.Empty<uint>();
+            Task Answer(FetchResult chunk, CancellationToken token)
+            {
+                token.ThrowIfCancellationRequested();
+                if (announcing is null)
                 {
-                    token.ThrowIfCancellationRequested();
-                    run.Sent += chunk.RequestsSent;
-                    run.FailedRequests += chunk.RequestsFailed;
-                    run.Failure ??= chunk.Failure;
-                    run.Busy |= chunk.Failure == FetchFailureKind.Busy;
-                    run.FailedItems.AddRange(chunk.FailedItemIds.Select(id => (scope, id)));
-                    if (chunk.Failure is null)
-                    {
-                        run.NoMarketData.UnionWith(chunk.FailedItemIds);
-                    }
+                    MarkAsked(fetch.ItemIds, answered++);
+                }
+                else
+                {
+                    // The wait runs from the answer, back-off retries included, not only from the send.
+                    _asks.Mark(sent);
+                }
 
-                    run.Written += WriteChunk(chunk, run.Problems);
-                    return Task.CompletedTask;
-                },
-                relay,
-                ct).ConfigureAwait(false);
+                run.Sent += chunk.RequestsSent;
+                run.FailedRequests += chunk.RequestsFailed;
+                run.Failure ??= chunk.Failure;
+                run.Busy |= chunk.Failure == FetchFailureKind.Busy;
+                run.FailedItems.AddRange(chunk.FailedItemIds.Select(id => (scope, id)));
+                if (chunk.Failure is null)
+                {
+                    run.NoMarketData.UnionWith(chunk.FailedItemIds);
+                }
+
+                run.Written += WriteChunk(chunk, run.Problems);
+                return Task.CompletedTask;
+            }
+
+            ct.ThrowIfCancellationRequested();
+            if (announcing is not null)
+            {
+                // Each request is marked as it goes out, so one never sent is never marked.
+                await announcing.GetAggregatedAsync(
+                    fetch.ItemIds,
+                    scope,
+                    DataTimeWorldId(scope, world),
+                    ids =>
+                    {
+                        sent = ids;
+                        _asks.Mark(ids);
+                    },
+                    Answer,
+                    relay,
+                    ct).ConfigureAwait(false);
+            }
+            else
+            {
+                try
+                {
+                    await _client.GetAggregatedAsync(
+                        fetch.ItemIds,
+                        scope,
+                        DataTimeWorldId(scope, world),
+                        Answer,
+                        relay,
+                        ct).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // The request in flight when the run stopped went out all the same; the ones after it never did.
+                    MarkAsked(fetch.ItemIds, answered);
+                    throw;
+                }
+            }
+
             run.Done += fetch.RequestCount;
         }
     }
 
+    private void MarkAsked(IReadOnlyList<uint> itemIds, int chunk) =>
+        _asks.Mark(itemIds.Skip(chunk * CacheEvaluator.ChunkSize).Take(CacheEvaluator.ChunkSize));
+
     // Review3 R1 (2026-12-11): the world whose upload time is a world entry's DataTime is the entry's own world, found by
     // name in the game's world list (an unknown name gives null: no DataTime, so the rules use CapturedAt). A data-center or
-    // region entry has no single world (null; the parser takes the oldest upload time). With no world list at all the home
+    // region entry has no single world (null; the parser takes each listing's own world, OI-155). With no world list at all the home
     // world id is passed, as v0.1 did; the parser then uses it only when that world is in the response.
     private static uint? DataTimeWorldId(MarketScope scope, WorldRead world)
     {
@@ -397,7 +470,7 @@ public sealed class CheckInService
         return worlds.FirstOrDefault(w => w is not null && string.Equals(w.Name, name, StringComparison.OrdinalIgnoreCase))?.Id;
     }
 
-    private async Task ListingsPhaseAsync(BackfillPlan backfill, RunState run, CancellationToken ct)
+    private async Task ListingsPhaseAsync(BackfillPlan backfill, RunState run, WorldRead world, CancellationToken ct)
     {
         var dataCenters = backfill.ListingChunks.Select(c => c.DataCenter).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         foreach (var planned in backfill.ListingChunks)
@@ -411,30 +484,135 @@ public sealed class CheckInService
             }
 
             ct.ThrowIfCancellationRequested();
-            await _client.GetListingsAsync(
-                ids,
-                new MarketScope(ScopeKind.DataCenter, planned.DataCenter),
-                (chunk, token) =>
+            var announcing = _client as IRequestAnnouncingClient;
+            // The ids of the request being answered: announced, or (with no notice) the next hundred in order.
+            IReadOnlyList<uint> sent = Array.Empty<uint>();
+            var replies = 0;
+            Task Answer(FetchResult chunk, CancellationToken token)
+            {
+                token.ThrowIfCancellationRequested();
+                var asked = announcing is not null
+                    ? sent
+                    : ids.Skip(replies++ * CacheEvaluator.ChunkSize).Take(CacheEvaluator.ChunkSize);
+                run.ListingSent += chunk.RequestsSent;
+                var reply = chunk;
+                if (chunk.Failure is { } kind)
                 {
-                    token.ThrowIfCancellationRequested();
-                    run.ListingSent += chunk.RequestsSent;
-                    if (chunk.Failure is { } kind)
-                    {
-                        run.ListingFailures.Add((planned.DataCenter, kind));
-                        run.Busy |= kind == FetchFailureKind.Busy;
-                    }
+                    run.ListingFailures.Add((planned.DataCenter, kind));
+                    run.Busy |= kind == FetchFailureKind.Busy;
+                }
 
-                    WriteChunk(chunk, run.Problems);
-                    return Task.CompletedTask;
-                },
-                null,
-                ct).ConfigureAwait(false);
+                else
+                {
+                    var answered = asked.Except(chunk.FailedItemIds).ToList();
+                    run.ListingsSeen.AddRange(answered.Select(id => (planned.DataCenter, id)));
+                    var gone = EmptyLooks(planned.DataCenter, answered, chunk.Snapshots, world, run.Problems);
+                    if (gone.Count > 0)
+                    {
+                        reply = chunk with { Snapshots = chunk.Snapshots.Concat(gone).ToList() };
+                    }
+                }
+
+                WriteChunk(reply, run.Problems);
+                return Task.CompletedTask;
+            }
+
+            var dataCenter = new MarketScope(ScopeKind.DataCenter, planned.DataCenter);
+            if (announcing is not null)
+            {
+                await announcing.GetListingsAsync(
+                    ids,
+                    dataCenter,
+                    request =>
+                    {
+                        sent = request;
+                        _asks.Mark(request);
+                    },
+                    Answer,
+                    null,
+                    ct).ConfigureAwait(false);
+            }
+            else
+            {
+                _asks.Mark(ids);
+                await _client.GetListingsAsync(ids, dataCenter, Answer, null, ct).ConfigureAwait(false);
+            }
+
             run.Advance(CheckPhase.Listings, 0, 0, dcIndex, dataCenters.Count);
             if (run.Busy)
             {
                 return;
             }
         }
+    }
+
+    // The worlds of a data center by the last list and the game's world list; empty when either is missing.
+    private IEnumerable<string> WorldsOf(string dataCenter, WorldRead world)
+    {
+        var worldIds = _knownList?.FirstOrDefault(d => string.Equals(d.Name.Trim(), dataCenter.Trim(), StringComparison.OrdinalIgnoreCase))?.WorldIds;
+        var worlds = world.World?.Worlds;
+        return worldIds is null || worlds is null
+            ? Array.Empty<string>()
+            : worlds.Where(w => worldIds.Any(id => id == w.Id)).Select(w => w.Name);
+    }
+
+    private IEnumerable<string> WorldsCovered(MarketScope scope, WorldRead world) => scope.Kind switch
+    {
+        ScopeKind.World => new[] { scope.Name.Trim() },
+        ScopeKind.DataCenter => WorldsOf(scope.Name, world),
+        _ => Array.Empty<string>(),
+    };
+
+    // OI-31: a listings reply leaves out a world or quality with nothing listed. Where the last stored look there had a price,
+    // store a look with none, or across worlds would go on showing the old listing. Where nothing was stored, or the last look
+    // was already empty, nothing is written.
+    private List<PriceSnapshot> EmptyLooks(
+        string dataCenter, IReadOnlyList<uint> answered, IReadOnlyList<PriceSnapshot> reply, WorldRead world, List<WriteProblem> problems)
+    {
+        var looks = new List<PriceSnapshot>();
+        if (_backfill is null)
+        {
+            return looks;
+        }
+
+        var listed = reply
+            .Select(s => (World: s.Key.Scope.Name.Trim().ToUpperInvariant(), s.Key.ItemId, s.Key.Quality))
+            .ToHashSet();
+        var now = _clock.UtcNow;
+        foreach (var name in WorldsOf(dataCenter, world))
+        {
+            var scope = new MarketScope(ScopeKind.World, name);
+            foreach (var itemId in answered)
+            {
+                var missing = new[] { Quality.Nq, Quality.Hq }
+                    .Where(q => !listed.Contains((name.Trim().ToUpperInvariant(), itemId, q)))
+                    .ToList();
+                if (missing.Count == 0)
+                {
+                    continue;
+                }
+
+                PriceSnapshot[] stored;
+                try
+                {
+                    stored = _backfill.Store.ReadItem(scope, itemId).OfType<SnapLine>().Select(l => l.Snapshot)
+                        .Where(s => s.Source == SnapshotSource.UniversalisListings)
+                        .ToArray();
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    problems.Add(new WriteProblem(scope, itemId, null, ex.Message));
+                    continue;
+                }
+
+                looks.AddRange(missing
+                    .Where(q => stored.Where(s => s.Key.Quality == q).OrderByDescending(s => s.CapturedAt).FirstOrDefault()?.MinListing is not null)
+                    .Select(q => new PriceSnapshot(
+                        new PriceKey(scope, itemId, q), SnapshotSource.UniversalisListings, now, null, null, null, null, null, null, 0)));
+            }
+        }
+
+        return looks;
     }
 
     private async Task HistoryPhaseAsync(PlanContext ctx, bool crossOk, RunState run, int budget, WorldRead world, CancellationToken ct)
@@ -475,6 +653,7 @@ public sealed class CheckInService
             ct.ThrowIfCancellationRequested();
 
             run.HistoryAttempted.Add(new HistoryPairKey(request.Scope, request.ItemId));
+            _asks.Mark(new[] { request.ItemId });
 
             // Review R10: the window keeps its planned start; what is sent is counted from now (plus an arrival margin).
             var within = BackfillPlanner.EntriesWithinAt(request, ctx.Now, _clock.UtcNow);
@@ -506,7 +685,7 @@ public sealed class CheckInService
                     rules.FullResolutionDays,
                     OnlyWorldsFor(request));
                 var summary = DaySummarizer.Summarize(result.Fetch, options);
-                if (result.Fetch.Truncated)
+                if (summary.CutShort)
                 {
                     run.Truncations.Add((pair, summary.CoveredFrom));
                 }
@@ -520,14 +699,27 @@ public sealed class CheckInService
 
                 // Review N1: a truncated incremental fetch keeps the pair's old record, so the days between that record and
                 // what this response covered are asked again next time. Review R4: a newer-format state is never written.
-                var keepOldRecord = result.Fetch.Truncated && request.Incremental;
+                // OI-37: "cut short" is the summarizer's verdict against the planned start, not the client's against the sent one.
+                var keepOldRecord = summary.CutShort && request.Incremental;
                 if (written.AllWritten)
                 {
                     run.PairsWritten++;
+                    run.ItemsWithPastSales.Add(request.ItemId);
                     if (_backfill.StateStore is { } store && ctx.StateWritable && !keepOldRecord)
                     {
                         state = state.With(new BackfillPairRecord(request.Scope.Name, request.ItemId, _clock.UtcNow, summary.CoveredFrom));
-                        if (!BackfillStateCodec.Save(store, state))
+                        // OI-157: a full download says how far back each world it covers now reaches; an incremental one
+                        // adds to what is already covered, so the earlier day stands.
+                        foreach (var name in request.Incremental ? Enumerable.Empty<string>() : WorldsCovered(request.Scope, world))
+                        {
+                            state = state.WithCoverage(new WorldCoverage(name, request.ItemId, summary.CoveredFrom));
+                        }
+
+                        if (BackfillStateCodec.Save(store, state))
+                        {
+                            _record = state;
+                        }
+                        else
                         {
                             run.Problems.Add(new WriteProblem(request.Scope, request.ItemId, null, "The past-sales record could not be saved."));
                         }
@@ -548,7 +740,7 @@ public sealed class CheckInService
     private static IReadOnlyCollection<string>? OnlyWorldsFor(HistoryRequest request) =>
         request.Scope.Kind == ScopeKind.World ? new[] { request.Scope.Name } : null;
 
-    private PlanContext BuildPlan(IReadOnlyList<WatchEntry> entries, ForceSet force, WorldRead world, CheckPlan? keepCheck = null)
+    private PlanContext BuildPlan(IReadOnlyList<WatchEntry> entries, WorldRead world, CheckPlan? keepCheck = null)
     {
         // Sweep F6 (2026-12-12): an entry whose scope has no name is never planned; it is reported instead.
         var missing = entries.Where(e => string.IsNullOrWhiteSpace(e.Scope.Name)).Select(e => (e.Scope, e.ItemId)).Distinct().ToList();
@@ -557,7 +749,7 @@ public sealed class CheckInService
             entries = entries.Where(e => !string.IsNullOrWhiteSpace(e.Scope.Name)).ToList();
         }
 
-        var check = keepCheck ?? Plan(entries, force);
+        var check = keepCheck ?? Plan(entries);
         var now = _clock.UtcNow;
         if (_backfill is null)
         {
@@ -606,6 +798,7 @@ public sealed class CheckInService
             }
 
             state = load.State;
+            _record = state;
             stateWritable = load.Status != BackfillStateStatus.NewerFormat;
         }
 
@@ -624,7 +817,8 @@ public sealed class CheckInService
             AggregatedRequests = check.RequestCount,
             ReachDataCenters = reach,
             Settings = settings,
-            DataCenterListCached = ListFresh(now),
+            // A list that failed or was busy is not asked for again either until its wait is over.
+            DataCenterListCached = ListFresh(now) || _asks.Waiting(AskBook.DataCenterListKey),
             Now = now,
             LastFetchedAt = lastFetched,
             StoreSalesPerDay = null,
@@ -654,12 +848,27 @@ public sealed class CheckInService
 
     private async Task<DataCentersResult> FetchDataCentersAsync(CancellationToken ct)
     {
+        if (_asks.Waiting(AskBook.DataCenterListKey))
+        {
+            // A list already held is handed out again. With none held (a restart), the answer is empty, and names a failure
+            // only when this session saw one.
+            return _knownList is { } held
+                ? new DataCentersResult(held, null)
+                : new DataCentersResult(Array.Empty<DataCenterInfo>(), _listFailure);
+        }
+
         _listFetches++;
+        // Marked as it is sent, so the wait follows a success, a failure and a cancel alike.
+        _asks.Mark(new[] { AskBook.DataCenterListKey });
         var result = await _client.GetDataCentersAsync(ct).ConfigureAwait(false);
         if (result.Failure is null && result.DataCenters.Count > 0)
         {
             _knownList = result.DataCenters;
             _knownListAt = _clock.UtcNow;
+        }
+        else
+        {
+            _listFailure = result.Failure;
         }
 
         return result;
@@ -686,9 +895,11 @@ public sealed class CheckInService
             DataCenterListFailure = run.ListFailure,
             ListingRequestsSent = run.ListingSent,
             ListingFailures = run.ListingFailures,
+            ListingsSeen = run.ListingsSeen,
             HistoryRequestsSent = run.HistorySent,
             RetryLargerSent = run.RetryLarger,
             HistoryPairsWritten = run.PairsWritten,
+            HistoryItemsWritten = run.ItemsWithPastSales.Except(run.HistoryFailures.Select(f => f.Pair.ItemId)).Count(),
             HistoryPairsAttempted = run.HistoryAttempted,
             HistoryFailures = run.HistoryFailures,
             Truncations = run.Truncations,
@@ -703,18 +914,25 @@ public sealed class CheckInService
     {
         var settings = _settings();
         var written = 0;
+        // OI-160: an empty look is written in the same write as its item's snapshots, and never makes an item count as written.
+        var looks = chunk.EmptyLooks.ToLookup(s => (s.Key.Scope, s.Key.ItemId));
         foreach (var group in chunk.Snapshots.GroupBy(s => (s.Key.Scope, s.Key.ItemId)))
         {
             var (scope, itemId) = group.Key;
             var lines = group.Select(s => (HistoryLine)new SnapLine(s)).ToList();
+            var itemLooks = looks[group.Key].ToArray();
+            IReadOnlyList<HistoryLine> lookLines = Array.Empty<HistoryLine>();
+            Func<IReadOnlyList<HistoryLine>, IEnumerable<HistoryLine>>? fromStored = itemLooks.Length == 0
+                ? null
+                : stored => lookLines = EmptyLooksToWrite(itemLooks, stored);
             try
             {
                 var outcome = _guard is null
-                    ? _writer.Add(scope, itemId, lines, settings)
-                    : _writer.AddGuarded(_guard, scope, itemId, lines, settings);
+                    ? _writer.Add(scope, itemId, lines, settings, fromStored: fromStored)
+                    : _writer.AddGuarded(_guard, scope, itemId, lines, settings, fromStored: fromStored);
                 if (outcome == HistoryWriteOutcome.Written)
                 {
-                    _index.AddRange(lines);
+                    _index.AddRange(lines.Concat(lookLines));
                     written++;
                 }
                 else
@@ -730,6 +948,18 @@ public sealed class CheckInService
 
         return written;
     }
+
+    // OI-160: an empty look is written only where the stored series of that quality holds a snapshot with some figure, the
+    // only case where it can retire anything. A quality that never had a figure gets no line, so its file reads as before.
+    private static IReadOnlyList<HistoryLine> EmptyLooksToWrite(IReadOnlyList<PriceSnapshot> looks, IReadOnlyList<HistoryLine> stored) =>
+        looks
+            .Where(look => stored.OfType<SnapLine>().Select(l => l.Snapshot).Any(s =>
+                s.Key == look.Key
+                && s.Source != SnapshotSource.UniversalisListings
+                && (s.MinListing is not null || s.MinListingDataCenter is not null || s.MinListingRegion is not null
+                    || s.AverageSale is not null || s.SalesPerDay is not null)))
+            .Select(look => (HistoryLine)new SnapLine(look))
+            .ToArray();
 
     private WorldRead LiveWorld() => new(_backfill?.World, _homeWorldId);
 
@@ -797,6 +1027,8 @@ public sealed class CheckInService
 
         public int PairsWritten { get; set; }
 
+        public HashSet<uint> ItemsWithPastSales { get; } = new();
+
         public List<HistoryPairKey> HistoryAttempted { get; } = new();
 
         public List<(MarketScope Scope, uint ItemId)> FailedItems { get; } = new();
@@ -806,6 +1038,8 @@ public sealed class CheckInService
         public List<WriteProblem> Problems { get; } = new();
 
         public List<(string DataCenter, FetchFailureKind Kind)> ListingFailures { get; } = new();
+
+        public List<(string DataCenter, uint ItemId)> ListingsSeen { get; } = new();
 
         public List<(HistoryPairKey Pair, FetchFailureKind Kind)> HistoryFailures { get; } = new();
 

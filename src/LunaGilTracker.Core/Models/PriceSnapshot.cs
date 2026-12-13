@@ -10,7 +10,7 @@ public enum SnapshotSource : byte
     InGameOfferings = 2,
 
     /// <summary>
-    /// The lowest listing per world and quality from a Universalis listings request. Does not count for the 1-hour cache,
+    /// The lowest listing per world and quality from a Universalis listings request. Does not count for the 15-minute wait,
     /// which reads only <see cref="UniversalisAggregated"/>. Needs history file format 2. Appended; never renumber.
     /// </summary>
     UniversalisListings = 3,
@@ -37,4 +37,17 @@ public sealed record PriceSnapshot(
     long? MinListingRegion,
     double? AverageSale,
     double? SalesPerDay,
-    int? ListingCount);
+    int? ListingCount)
+{
+    /// <summary>
+    /// True when <see cref="DataTime"/> is not the entry's own world's upload time but the oldest one listed, because Universalis
+    /// listed none for that world. Such a time says nothing about when that world was last looked at.
+    /// </summary>
+    public bool DataTimeIsStandIn { get; init; }
+
+    /// <summary>Universalis only: the id of the world holding <see cref="MinListingDataCenter"/>; null when the service did not say.</summary>
+    public uint? MinListingDataCenterWorldId { get; init; }
+
+    /// <summary>Universalis only: the id of the world holding <see cref="MinListingRegion"/>; null when the service did not say.</summary>
+    public uint? MinListingRegionWorldId { get; init; }
+}

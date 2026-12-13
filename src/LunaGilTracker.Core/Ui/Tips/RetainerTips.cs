@@ -29,6 +29,18 @@ public static class RetainerTips
     /// <summary>The "(unsure)" mark on a retainer row.</summary>
     public const string UnsureRow = "The plugin could not tell if this is the same retainer as another row, so it keeps both. Nothing is worked out from this row until the retainer is seen again.";
 
+    /// <summary>A retainer's name cell in the retainer list: what a right-click offers (OI-151).</summary>
+    public const string RetainerRowHint = "Right-click for the option to forget this retainer.";
+
+    /// <summary>The "Forget this retainer" item of a retainer row's right-click menu.</summary>
+    public const string ForgetRetainer = "Takes it out of the list and Total wealth, after a yes. Ledger entries stay. It comes back if seen again. Needs the logged-in character's ledger shown.";
+
+    /// <summary>The Forget button that confirms forgetting a retainer.</summary>
+    public const string ForgetRetainerConfirm = "Removes the stored record now. This cannot be undone, but opening the retainer again adds it back.";
+
+    /// <summary>The Cancel button of the forget question.</summary>
+    public const string ForgetRetainerCancel = "Closes this question. Nothing is removed.";
+
     /// <summary>The total wealth line on the front page, when at least one retainer's gil is known.</summary>
     public const string TotalWealth = "Your gil plus each retainer's gil when last closed. Approximate: gil moved to or from a retainer can be counted twice or missed until the visit gap passes.";
 

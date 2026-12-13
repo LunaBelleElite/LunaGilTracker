@@ -1,4 +1,5 @@
 using Dalamud.Plugin.Services;
+using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Ledger.Abstractions;
 using LunaGilTracker.Core.Ledger.Balance;
 using LunaGilTracker.Core.Ledger.Model;
@@ -135,7 +136,7 @@ public sealed class GilSnapshotTee : ILedgerSink
             {
                 try
                 {
-                    _log.Error(ex, "[LGT] gil snapshot recording failed on {Kind} (further failures of this kind are not logged)", kind);
+                    _log.Error("[LGT] gil snapshot recording failed on {Kind}: {Error} (further failures of this kind are not logged)", kind, LogScrub.Error(ex));
                 }
                 catch (Exception)
                 {

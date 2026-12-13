@@ -114,7 +114,7 @@ public static class ListingsParser
         {
             if (l.ValueKind != JsonValueKind.Object
                 || (l.TryGetProperty("onMannequin", out var man) && man.ValueKind == JsonValueKind.True)
-                || !l.TryGetProperty("pricePerUnit", out var pe) || pe.ValueKind != JsonValueKind.Number || !pe.TryGetInt64(out var price)
+                || !l.TryGetProperty("pricePerUnit", out var pe) || pe.ValueKind != JsonValueKind.Number || !pe.TryGetInt64(out var price) || price < 0
                 || !l.TryGetProperty("worldName", out var wn) || wn.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(wn.GetString()))
             {
                 continue;

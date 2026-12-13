@@ -4,6 +4,7 @@ using Dalamud.Game.Inventory.InventoryEventArgTypes;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using LunaGilTracker.Core.Abstractions;
+using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Ledger.Abstractions;
 using LunaGilTracker.Core.Ledger.Inference;
 using LunaGilTracker.Core.Ledger.Model;
@@ -104,7 +105,7 @@ public sealed class RetainerSaleWatcher : IDisposable
         {
             if (Interlocked.Exchange(ref _identityLogged, 1) == 0)
             {
-                _log.Error(ex, "[LGT] reading the active retainer failed (further failures are not logged)");
+                _log.Error("[LGT] reading the active retainer failed: {Error} (further failures are not logged)", LogScrub.Error(ex));
             }
 
             return new RetainerIdentityRead(null, Array.Empty<RetainerRosterRow>(), true);
@@ -277,7 +278,7 @@ public sealed class RetainerSaleWatcher : IDisposable
     {
         if (Interlocked.Exchange(ref _logged, 1) == 0)
         {
-            _log.Error(ex, "[LGT] retainer watcher failed (further failures are not logged)");
+            _log.Error("[LGT] retainer watcher failed: {Error} (further failures are not logged)", LogScrub.Error(ex));
         }
     }
 }

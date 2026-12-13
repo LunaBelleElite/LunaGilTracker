@@ -4,6 +4,7 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin.Services;
+using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Ledger.Abstractions;
 using LunaGilTracker.Core.Ledger.Editing;
 using LunaGilTracker.Core.Ledger.Model;
@@ -112,7 +113,7 @@ public sealed class LedgerMergeDialog : Window
             if (!_drawFailureLogged)
             {
                 _drawFailureLogged = true;
-                _log.Error(ex, "[LGT] Merge dialog draw failed");
+                _log.Error("[LGT] Merge dialog draw failed: {Error}", LogScrub.Error(ex));
             }
         }
     }
@@ -270,7 +271,7 @@ public sealed class LedgerMergeDialog : Window
         catch (Exception ex)
         {
             _result = new MergeResult(false, "The merge failed: " + ex.Message, 0, 0, 0, Array.Empty<string>());
-            _log.Error(ex, "[LGT] Ledger merge failed");
+            _log.Error("[LGT] Ledger merge failed: {Error}", LogScrub.Error(ex));
         }
     }
 

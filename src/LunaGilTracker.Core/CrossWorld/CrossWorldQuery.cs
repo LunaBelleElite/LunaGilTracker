@@ -1,5 +1,6 @@
 using System.Globalization;
 using LunaGilTracker.Core.Abstractions;
+using LunaGilTracker.Core.History;
 using LunaGilTracker.Core.Models;
 using LunaGilTracker.Core.Rules;
 
@@ -95,14 +96,33 @@ public sealed record CrossWorldTable(
 public sealed class CrossWorldQuery : ISalesHistoryQuery
 {
     private readonly IHistoryStore _store;
+    private readonly Func<string, uint, DateOnly?>? _coveredSince;
 
     /// <summary>Creates the query over a store.</summary>
     /// <param name="store">The history store.</param>
-    public CrossWorldQuery(IHistoryStore store) => _store = store;
+    /// <param name="coveredSince">The first day downloaded past sales cover for a world and item, or null when not kept.</param>
+    public CrossWorldQuery(IHistoryStore store, Func<string, uint, DateOnly?>? coveredSince = null)
+    {
+        _store = store;
+        _coveredSince = coveredSince;
+    }
+
+    /// <inheritdoc />
+    public DateOnly? DownloadedSince(MarketScope scope, uint itemId) =>
+        scope.Kind == ScopeKind.World ? _coveredSince?.Invoke(scope.Name, itemId) : null;
 
     /// <inheritdoc />
     public IReadOnlyList<SaleDayValue> GetSaleDays(MarketScope scope, uint itemId, Quality quality) =>
         SaleDaySeries.Build(_store.ReadItem(scope, itemId), quality);
+
+    /// <inheritdoc />
+    public bool HasDownloadedSales(MarketScope scope, uint itemId) =>
+        _store.ReadItem(scope, itemId).Any(l =>
+            l is DayLine { Rollup.Kind: RollupKind.MarketSales } or SaleLine { Sale.Source: SaleSource.Universalis });
+
+    /// <inheritdoc />
+    public HistoryReadStatus LastReadStatus(MarketScope scope, uint itemId) =>
+        (_store as IHistoryFileGuard)?.LastReadReport(scope, itemId)?.Status ?? HistoryReadStatus.Ok;
 
     /// <summary>Builds the table: one row per world in the reach.</summary>
     /// <param name="reach">The worlds in the travel reach.</param>

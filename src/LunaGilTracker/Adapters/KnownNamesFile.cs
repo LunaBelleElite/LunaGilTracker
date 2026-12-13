@@ -6,7 +6,8 @@ namespace LunaGilTracker.Adapters;
 /// The plugin's local known-names file, <c>&lt;config&gt;/known-names.json</c> (OI-128, 2026-12-12): every character and retainer
 /// name the plugin has seen, so a name renamed or removed since is still replaced in a later diagnostic report. Read only to
 /// feed the report's scrubber; its contents and its path are never written into a report. The format and the merge are Core's
-/// (<see cref="KnownNamesBook"/>). Thread-safe (one lock); never throws; the file is written only when a new name is added.
+/// (<see cref="KnownNamesBook"/>). Thread-safe (one lock); never throws; the file is written only when a new name is added. A
+/// damaged file is copied to a .bad name before it is written over (OI-139); if that copy fails it is not written this session.
 /// Compile-checked only.
 /// </summary>
 internal sealed class KnownNamesFile
@@ -16,6 +17,7 @@ internal sealed class KnownNamesFile
     private KnownNames? _book;
     private bool _failedOnce;
     private bool _unsaved;
+    private string? _copyFailure;
 
     /// <summary>Prepares the file in the config folder. Reads nothing yet.</summary>
     /// <param name="configDirectory">The plugin's config folder.</param>
@@ -37,6 +39,12 @@ internal sealed class KnownNamesFile
                 var (book, changed) = KnownNamesBook.Add(Load(), characters, retainers);
                 _book = book;
                 _unsaved |= changed;
+                if (_copyFailure is not null)
+                {
+                    // The damaged original was not copied, so it must not be written over.
+                    return FirstFailure(_copyFailure);
+                }
+
                 if (_unsaved)
                 {
                     // A failed write stays pending, so the next call tries again even with no new name.
@@ -48,13 +56,7 @@ internal sealed class KnownNamesFile
             }
             catch (Exception ex)
             {
-                if (_failedOnce)
-                {
-                    return null;
-                }
-
-                _failedOnce = true;
-                return ex.GetType().Name;
+                return FirstFailure(ex.GetType().Name);
             }
         }
     }
@@ -76,5 +78,37 @@ internal sealed class KnownNamesFile
         }
     }
 
-    private KnownNames Load() => _book ??= KnownNamesBook.Parse(AtomicFile.ReadOrNull(_path));
+    private string? FirstFailure(string reason)
+    {
+        if (_failedOnce)
+        {
+            return null;
+        }
+
+        _failedOnce = true;
+        return reason;
+    }
+
+    private KnownNames Load()
+    {
+        if (_book is not null)
+        {
+            return _book;
+        }
+
+        var text = AtomicFile.ReadOrNull(_path);
+        if (KnownNamesBook.IsDamaged(text))
+        {
+            try
+            {
+                AtomicFile.CopyToBad(_path, DateTimeOffset.UtcNow);
+            }
+            catch (Exception ex)
+            {
+                _copyFailure = ex.GetType().Name;
+            }
+        }
+
+        return _book = KnownNamesBook.Parse(text);
+    }
 }

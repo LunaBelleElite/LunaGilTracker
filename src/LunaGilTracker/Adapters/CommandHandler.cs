@@ -1,6 +1,7 @@
 using Dalamud.Game.Command;
 using Dalamud.Plugin.Services;
 using LunaGilTracker.Core.Commands;
+using LunaGilTracker.Core.Diagnostics;
 
 namespace LunaGilTracker.Adapters;
 
@@ -46,7 +47,8 @@ public sealed class CommandHandler : IDisposable
 
         var info = new CommandInfo(OnCommand)
         {
-            HelpMessage = "Show or hide Luna Gil Tracker. Use '/lgt prices' for the price watch list, '/lgt config' for settings, '/lgt check' to check prices, '/lgt ledger' for the ledger.",
+            // One command per line in Dalamud's plugin list: the chat help's own lines, past its title and the bare command.
+            HelpMessage = "Show or hide the gil tracker.\n" + string.Join("\n", CommandParser.HelpLines.Skip(2)),
         };
         _registered = _commands.AddHandler(CommandParser.CommandName, info);
         if (!_registered)
@@ -106,7 +108,7 @@ public sealed class CommandHandler : IDisposable
             if (!_errorLogged)
             {
                 _errorLogged = true;
-                _log.Error(ex, "[LGT] The {0} command failed.", CommandParser.CommandName);
+                _log.Error("[LGT] The {Command} command failed: {Error}", CommandParser.CommandName, LogScrub.Error(ex));
             }
         }
     }

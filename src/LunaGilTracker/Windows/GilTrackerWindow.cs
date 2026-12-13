@@ -5,6 +5,7 @@ using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin.Services;
 using LunaGilTracker.Core.Abstractions;
+using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Ledger.Abstractions;
 using LunaGilTracker.Core.Ledger.Balance;
 using LunaGilTracker.Core.Ledger.Model;
@@ -183,7 +184,7 @@ public sealed class GilTrackerWindow : Window
         }
 
         _failureLogged = true;
-        _log.Error(ex, "[LGT] Gil tracker window failed");
+        _log.Error("[LGT] Gil tracker window failed: {Error}", LogScrub.Error(ex));
     }
 
     private void DrawInner()
@@ -291,7 +292,7 @@ public sealed class GilTrackerWindow : Window
         }
         catch (Exception ex)
         {
-            _log.Error(ex, "[LGT] Could not read the retainer gil");
+            _log.Error("[LGT] Could not read the retainer gil: {Error}", LogScrub.Error(ex));
             return Array.Empty<RetainerSnapshot>();
         }
     }

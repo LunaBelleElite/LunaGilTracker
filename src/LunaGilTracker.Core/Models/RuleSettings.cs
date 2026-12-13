@@ -27,9 +27,6 @@ public sealed record RuleSettings
     /// <summary>Days of daily rollups kept; 0 means forever.</summary>
     public int RollupKeepDays { get; init; }
 
-    /// <summary>How long a Universalis snapshot satisfies the per-item cache.</summary>
-    public TimeSpan CacheWindow { get; init; } = TimeSpan.FromHours(1);
-
     /// <summary>In-game capture events for the same key within this window are merged.</summary>
     public TimeSpan CaptureCoalesce { get; init; } = TimeSpan.FromSeconds(10);
 

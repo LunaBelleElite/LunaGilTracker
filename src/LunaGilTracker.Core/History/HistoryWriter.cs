@@ -56,6 +56,10 @@ public sealed class HistoryWriter
     /// <param name="readReport">What the file read found, if the store reports it.</param>
     /// <param name="badCopyMade">True once the caller has copied the original aside.</param>
     /// <param name="removals">Stored lines to take out before adding (the first equal line for each); used to replace an earlier in-game snapshot.</param>
+    /// <param name="fromStored">
+    /// Further lines to add, worked out from the stored lines (after removals) under the same lock as the write, or null for
+    /// none. Used for OI-160's empty looks, which are written only where a stored figure of that quality exists.
+    /// </param>
     /// <returns>The outcome.</returns>
     public HistoryWriteOutcome Add(
         MarketScope scope,
@@ -64,7 +68,8 @@ public sealed class HistoryWriter
         RuleSettings settings,
         HistoryReadReport? readReport = null,
         bool badCopyMade = false,
-        IReadOnlyCollection<HistoryLine>? removals = null)
+        IReadOnlyCollection<HistoryLine>? removals = null,
+        Func<IReadOnlyList<HistoryLine>, IEnumerable<HistoryLine>>? fromStored = null)
     {
         switch (readReport)
         {
@@ -93,7 +98,7 @@ public sealed class HistoryWriter
                 }
             }
 
-            var combined = stored.Concat(additions).ToList();
+            var combined = stored.Concat(additions).Concat(fromStored?.Invoke(stored) ?? Array.Empty<HistoryLine>()).ToList();
             _store.WriteItem(scope, itemId, HistoryCompactor.Compact(combined, _clock.UtcNow, settings));
             return HistoryWriteOutcome.Written;
         }
@@ -112,6 +117,7 @@ public sealed class HistoryWriter
     /// <param name="additions">The lines to add.</param>
     /// <param name="settings">The retention settings.</param>
     /// <param name="removals">Stored lines to take out before adding.</param>
+    /// <param name="fromStored">Further lines worked out from the stored lines, as for <see cref="Add"/>; null for none.</param>
     /// <returns>The final outcome.</returns>
     public HistoryWriteOutcome AddGuarded(
         IHistoryFileGuard guard,
@@ -119,19 +125,20 @@ public sealed class HistoryWriter
         uint itemId,
         IReadOnlyList<HistoryLine> additions,
         RuleSettings settings,
-        IReadOnlyCollection<HistoryLine>? removals = null)
+        IReadOnlyCollection<HistoryLine>? removals = null,
+        Func<IReadOnlyList<HistoryLine>, IEnumerable<HistoryLine>>? fromStored = null)
     {
         _ = _store.ReadItem(scope, itemId);
         var report = guard.LastReadReport(scope, itemId);
-        var outcome = Add(scope, itemId, additions, settings, report, false, removals);
+        var outcome = Add(scope, itemId, additions, settings, report, false, removals, fromStored);
         switch (outcome)
         {
             case HistoryWriteOutcome.NeedsBadCopy:
                 guard.MakeBadCopy(scope, itemId);
-                return Add(scope, itemId, additions, settings, report, true, removals);
+                return Add(scope, itemId, additions, settings, report, true, removals, fromStored);
             case HistoryWriteOutcome.SetAside:
                 guard.SetAside(scope, itemId);
-                return Add(scope, itemId, additions, settings, null, false, removals);
+                return Add(scope, itemId, additions, settings, null, false, removals, fromStored);
             default:
                 return outcome;
         }

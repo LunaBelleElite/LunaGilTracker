@@ -29,13 +29,27 @@ once.
 
 Add an item, give it a target price if you like, and press **Check prices**. It
 flags anything at or below your target, or below its usual price once it has a few
-days of history.
+days of history. A row that watches both NQ and HQ shows the cheaper one and says which.
 
-Prices are only fetched when you ask. Items checked in the last hour are skipped
-unless you tick **Force**, and a check needing more than 25 requests asks you first.
-A check also fetches past market sales, which you can turn off. You can compare an
-item across the worlds you can travel to. Looking up an item on the in-game market
-board saves its prices too.
+Prices are only fetched when you ask. An item you just checked is skipped for 15
+minutes, on every world, so pressing twice costs nothing. A failed try counts too.
+If the service is busy, one check retries a few times before it gives up.
+A check needing more than 25 requests asks you first. It also fetches past market
+sales, which you can turn off.
+
+For an item that watches one world, the list shows the last sale and, with past
+sales on, the sales per day. Right-click it and choose **Open history** to see a graph and table of what it
+sold for. You can compare an item across the worlds you can travel to, and looking
+one up on the in-game market board saves its prices too.
+
+## Hear about it when your price turns up
+
+Set a target and press **Check prices**. If something is at or below it, you get a
+chat line naming the item, the price and the world, a banner on screen and a sound.
+You hear it once, then again only if the price drops further, you change the target,
+it goes back up and returns, or you reload the plugin. Each of the three can be
+switched off in the settings, where **Test alert** shows you what they look like.
+Nothing watches in the background, so an alert only follows a check you start.
 
 ## Track your gil
 
@@ -46,16 +60,18 @@ fix or add entries and export to CSV.
 
 The game doesn't always say why your gil changed, so some entries are marked as
 probable and some are left for you to look at. Retainers are read when you open
-them.
+them. If you dismiss one, right-click it on the Retainers tab and choose Forget,
+so its gil stops counting. Earlier points on the gil graph can drop too.
 
 ## What it won't do
 
-It can't see anything from before you installed it, so your past retainer sales
+It can't see your own gil from before you installed it, so your past retainer sales
 aren't imported. It only supports the global client.
 
 ## Your data
 
-Your history and ledger are files in the plugin's config folder.
+Your history and ledger are files in the plugin's config folder, next to a small
+note of what you checked in the last few minutes, so a restart doesn't ask again.
 
 Data provided by Universalis.
 Price requests go to [universalis.app](https://universalis.app). They carry item

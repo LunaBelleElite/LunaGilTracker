@@ -11,6 +11,12 @@ namespace LunaGilTracker.Core.Backfill;
 /// <param name="CoveredFrom">The first UTC day that fetch covered.</param>
 public sealed record BackfillPairRecord(string DataCenter, uint ItemId, DateTimeOffset LastFetchedAt, DateOnly CoveredFrom);
 
+/// <summary>How far back downloaded past sales reach for one world and item.</summary>
+/// <param name="World">The world name.</param>
+/// <param name="ItemId">The item.</param>
+/// <param name="Since">The first UTC day the last full download covered.</param>
+public sealed record WorldCoverage(string World, uint ItemId, DateOnly Since);
+
 /// <summary>
 /// The whole backfill state: what was fetched when, per (data center, item), so a later fetch can be incremental.
 /// It is losable: with no record the full window is fetched again, which costs bandwidth and never data.
@@ -21,20 +27,39 @@ public sealed record BackfillState(IReadOnlyList<BackfillPairRecord> Pairs)
     /// <summary>No record of anything.</summary>
     public static BackfillState Empty { get; } = new(Array.Empty<BackfillPairRecord>());
 
+    /// <summary>One entry per (world, item) a full download has covered; empty in a document written before this was kept.</summary>
+    public IReadOnlyList<WorldCoverage> Coverage { get; init; } = Array.Empty<WorldCoverage>();
+
+    /// <summary>Returns a state in which the coverage is added, or replaces the same world and item's. This state is unchanged.</summary>
+    /// <param name="coverage">The coverage.</param>
+    /// <returns>The new state.</returns>
+    public BackfillState WithCoverage(WorldCoverage coverage) =>
+        this with
+        {
+            Coverage = Coverage.Where(c => !(c.ItemId == coverage.ItemId && SameName(c.World, coverage.World))).Append(coverage).ToArray(),
+        };
+
+    /// <summary>Finds one world and item's coverage; the world name is compared ignoring case and outer spaces.</summary>
+    /// <param name="world">The world.</param>
+    /// <param name="itemId">The item.</param>
+    /// <returns>The first day covered, or null when there is no record.</returns>
+    public DateOnly? CoveredSince(string world, uint itemId) =>
+        Coverage.FirstOrDefault(c => c.ItemId == itemId && SameName(c.World, world))?.Since;
+
     /// <summary>Finds a pair's record; the data-center name is compared ignoring case and outer spaces.</summary>
     /// <param name="dataCenter">The data center.</param>
     /// <param name="itemId">The item.</param>
     /// <returns>The record, or null when there is none.</returns>
     public BackfillPairRecord? Find(string dataCenter, uint itemId) =>
-        Pairs.FirstOrDefault(p => p.ItemId == itemId && SameDataCenter(p.DataCenter, dataCenter));
+        Pairs.FirstOrDefault(p => p.ItemId == itemId && SameName(p.DataCenter, dataCenter));
 
     /// <summary>Returns a state in which the record is added, or replaces the pair's earlier one. This state is unchanged.</summary>
     /// <param name="record">The record.</param>
     /// <returns>The new state.</returns>
     public BackfillState With(BackfillPairRecord record) =>
-        new(Pairs.Where(p => !(p.ItemId == record.ItemId && SameDataCenter(p.DataCenter, record.DataCenter))).Append(record).ToArray());
+        this with { Pairs = Pairs.Where(p => !(p.ItemId == record.ItemId && SameName(p.DataCenter, record.DataCenter))).Append(record).ToArray() };
 
-    private static bool SameDataCenter(string a, string b) =>
+    private static bool SameName(string a, string b) =>
         string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
 }
 
@@ -62,6 +87,8 @@ public sealed record BackfillStateLoad(BackfillStateStatus Status, BackfillState
 /// <summary>
 /// Reads and writes <c>history/backfill-state.json</c> (design v0.3 D4). Format 1 is
 /// <c>{"format":1,"pairs":[{"dc":"Aether","itemId":7763,"lastFetchedAt":"2026-12-11T12:30:15.0000000Z","coveredFrom":"2026-09-12"}]}</c>.
+/// An optional <c>coverage</c> array of <c>{"world":"Jenova","itemId":5057,"since":"2026-11-10"}</c> is written only when there is
+/// something in it; a build that does not know it ignores it, so the format number is unchanged.
 /// Missing, corrupt and newer-format documents all mean "no record"; only a corrupt one asks the store for a set-aside.
 /// A pair that is unusable is skipped and the rest load. Nothing about buyers or any name beyond the data center is stored.
 /// </summary>
@@ -115,6 +142,18 @@ public static class BackfillStateCodec
                 }
             }
 
+            // Losable like the rest of the file: anything unusable is skipped and never costs the pairs.
+            if (root.TryGetProperty("coverage", out var covered) && covered.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in covered.EnumerateArray())
+                {
+                    if (ReadCoverage(item) is { } coverage)
+                    {
+                        state = state.WithCoverage(coverage);
+                    }
+                }
+            }
+
             return new BackfillStateLoad(BackfillStateStatus.Loaded, state);
         }
         catch (JsonException)
@@ -145,6 +184,22 @@ public static class BackfillStateCodec
             }
 
             w.WriteEndArray();
+
+            if (state.Coverage.Count > 0)
+            {
+                w.WriteStartArray("coverage");
+                foreach (var c in state.Coverage)
+                {
+                    w.WriteStartObject();
+                    w.WriteString("world", c.World);
+                    w.WriteNumber("itemId", c.ItemId);
+                    w.WriteString("since", c.Since.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                    w.WriteEndObject();
+                }
+
+                w.WriteEndArray();
+            }
+
             w.WriteEndObject();
         }
 
@@ -172,6 +227,20 @@ public static class BackfillStateCodec
     public static bool Save(IBackfillStateStore store, BackfillState state) => store.Write(Encode(state));
 
     private static BackfillStateLoad Corrupt() => new(BackfillStateStatus.Corrupt, BackfillState.Empty);
+
+    private static WorldCoverage? ReadCoverage(JsonElement e)
+    {
+        if (e.ValueKind != JsonValueKind.Object
+            || !e.TryGetProperty("world", out var world) || world.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(world.GetString())
+            || !e.TryGetProperty("itemId", out var id) || id.ValueKind != JsonValueKind.Number || !id.TryGetUInt32(out var itemId) || itemId == 0
+            || !e.TryGetProperty("since", out var since) || since.ValueKind != JsonValueKind.String
+            || !DateOnly.TryParseExact(since.GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+        {
+            return null;
+        }
+
+        return new WorldCoverage(world.GetString()!.Trim(), itemId, day);
+    }
 
     private static BackfillPairRecord? ReadPair(JsonElement e)
     {

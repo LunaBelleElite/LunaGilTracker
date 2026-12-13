@@ -1,6 +1,7 @@
 using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc.Exceptions;
 using Dalamud.Plugin.Services;
+using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Ipc;
 
 namespace LunaGilTracker.Adapters;
@@ -83,7 +84,7 @@ public sealed class LunaGilTrackerIpc : IIpcHost, IDisposable
             }
             catch (Exception ex)
             {
-                _log.Warning(ex, "[LGT] Could not unregister IPC gate {Name}.", name);
+                _log.Warning("[LGT] Could not unregister IPC gate {Name}: {Error}", name, LogScrub.Error(ex));
             }
         }
     }
@@ -97,7 +98,7 @@ public sealed class LunaGilTrackerIpc : IIpcHost, IDisposable
         }
         catch (Exception ex)
         {
-            _log.Warning(ex, "[LGT] Could not register IPC gate {Name}; it will be unavailable.", name);
+            _log.Warning("[LGT] Could not register IPC gate {Name}; it will be unavailable: {Error}", name, LogScrub.Error(ex));
             throw;
         }
     }

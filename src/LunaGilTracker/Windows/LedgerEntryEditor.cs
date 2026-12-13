@@ -5,6 +5,7 @@ using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin.Services;
 using LunaGilTracker.Core.Abstractions;
+using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Ledger.Abstractions;
 using LunaGilTracker.Core.Ledger.Editing;
 using LunaGilTracker.Core.Ledger.Model;
@@ -176,7 +177,7 @@ public sealed class LedgerEntryEditor : Window
             if (!_drawFailureLogged)
             {
                 _drawFailureLogged = true;
-                _log.Error(ex, "[LGT] Ledger entry editor draw failed");
+                _log.Error("[LGT] Ledger entry editor draw failed: {Error}", LogScrub.Error(ex));
             }
         }
     }
@@ -651,7 +652,7 @@ public sealed class LedgerEntryEditor : Window
         catch (Exception ex)
         {
             _message = "The change failed: " + ex.Message;
-            _log.Error(ex, "[LGT] Ledger entry change failed");
+            _log.Error("[LGT] Ledger entry change failed: {Error}", LogScrub.Error(ex));
         }
     }
 
@@ -713,14 +714,17 @@ public sealed class LedgerEntryEditor : Window
         }
 
         const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX;
-        if (!ImGui.BeginTable("lgt-entry-history", 6, flags))
+            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
+        // The height left in the window, with a floor so a tall form above cannot squash the table; the window then scrolls.
+        var size = new Vector2(0f, Math.Max(ImGui.GetContentRegionAvail().Y, 120f * ImGuiHelpers.GlobalScale));
+        if (!ImGui.BeginTable("lgt-entry-history", 6, flags, size))
         {
             return;
         }
 
         try
         {
+            ImGui.TableSetupScrollFreeze(0, 1);
             var headers = new[] { "Rev", "Written", "State", "Gil", "Written by", "Reason" };
             var headerTips = new[]
             {

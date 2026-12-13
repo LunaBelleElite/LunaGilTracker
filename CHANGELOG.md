@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.2.1.0 - 2026-12-12
+
+- New: right-click a retainer on the Retainers tab to forget one you no longer have. It asks first. Earlier points on the gil graph can drop when you do.
+- Fixed: several mix-ups with retainers that could show a sale that never happened, miss a real one, or get a retainer's gil wrong.
+- Fixed: the past part of the gil graph could be off after a retainer sale.
+- Fixed: gil you got just before logging out is now recorded.
+- Fixed: the long tables in the ledger now scroll, with the headings staying put.
+- Fixed: price age and alerts for data center and region prices. Alerts name the world when it is known.
+- Fixed: sold-out items, short sales histories and odd one-off prices no longer give misleading figures.
+- The past sales graph draws a day far above or below the rest as a triangle, so the others stay readable.
+- You get a warning if your minimum number of days can never be reached.
+- Fixed hard-to-read text on some custom colours, and error messages in the log no longer include file paths.
+
+## 1.2.0.0 - 2026-12-12
+
+- New: price alerts. When a check finds something at or below your target, you get a chat line, a banner and a sound. You can switch each one off and try them with Test alert.
+- Fixed: watching the same item twice on one world (say NQ and HQ) left one of them without a price flag. This was in 1.1.0.0 too.
+- Fixed: the current price ignored whether you watched NQ or HQ. This was in 1.1.0.0 too.
+- Fixed: an old price stayed on the list after that quality had sold out. This was in 1.1.0.0 too.
+- Rows that watch both NQ and HQ now show the cheaper one and say which it is. An old price does not beat a fresh one.
+- Other plugins that ask about your sale flags now get NQ and HQ each judged by its own watch entry, and no longer get sold-out prices.
+- The plugin list now shows each /lgt command on its own line.
+- The watch list now shows the last sale and, with past sales on, how many sales a day each item gets.
+- Open history now has a Past sales tab with a graph and a table of what things actually sold for.
+- You can check an item again after 15 minutes instead of an hour. I took out the Force box.
+- A failed check now has the same wait, and reloading or restarting does not reset it.
+- Fixed old sales being counted twice after you looked at the market board.
+- Your watch list column widths and sort order go back to default once.
+
 ## 1.1.0.0 - 2026-12-12
 
 - The gil graph now shows one line for your total gil, yours and your retainers' together. Earlier points are worked out from the ledger, so they can be off.

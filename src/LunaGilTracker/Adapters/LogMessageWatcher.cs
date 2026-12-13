@@ -1,6 +1,7 @@
 using Dalamud.Game.Chat;
 using Dalamud.Plugin.Services;
 using LunaGilTracker.Core.Abstractions;
+using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Ledger.Abstractions;
 using LunaGilTracker.Core.Ledger.Discovery;
 using LunaGilTracker.Core.Ledger.Model;
@@ -91,7 +92,7 @@ public sealed class LogMessageWatcher : IDisposable
         {
             if (Interlocked.Exchange(ref _logged, 1) == 0)
             {
-                _log.Error(ex, "[LGT] log message capture failed (further failures are not logged)");
+                _log.Error("[LGT] log message capture failed: {Error} (further failures are not logged)", LogScrub.Error(ex));
             }
         }
     }

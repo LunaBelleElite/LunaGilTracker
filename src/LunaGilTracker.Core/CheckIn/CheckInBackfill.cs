@@ -53,7 +53,7 @@ public sealed record CheckInPlan(CheckPlan Check, BackfillPlan Backfill, Limiter
     public IReadOnlyList<(MarketScope Scope, uint ItemId)> ScopeNameMissing { get; init; } = Array.Empty<(MarketScope Scope, uint ItemId)>();
 }
 
-/// <summary>The user's answers to the prompts a plan can raise, passed to <see cref="CheckInService.RunAsync(IReadOnlyList{WatchEntry}, Cache.ForceSet, CheckConfirmation, IProgress{CheckProgress}?, CancellationToken)"/>.</summary>
+/// <summary>The user's answers to the prompts a plan can raise, passed to <see cref="CheckInService.RunAsync(IReadOnlyList{WatchEntry}, CheckConfirmation, IProgress{CheckProgress}?, CancellationToken)"/>.</summary>
 public sealed record CheckConfirmation
 {
     /// <summary>No confirmation.</summary>

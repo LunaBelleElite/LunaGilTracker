@@ -12,7 +12,7 @@ namespace LunaGilTracker.Core.Universalis;
 /// chunk still runs. After each chunk the optional callback is awaited before the next request. Cancellation throws <see cref="OperationCanceledException"/> and is never a failure.
 /// The response shape is taken from sibling documentation and is UNVERIFIED against the live API.
 /// </summary>
-public sealed class UniversalisClient : IUniversalisClient, IBudgetedHistoryClient
+public sealed class UniversalisClient : IUniversalisClient, IBudgetedHistoryClient, IRequestAnnouncingClient
 {
     private const int ChunkSize = 100;
     private const int MaxRetryLarger = 2;
@@ -65,13 +65,28 @@ public sealed class UniversalisClient : IUniversalisClient, IBudgetedHistoryClie
         Func<FetchResult, CancellationToken, Task>? onChunk,
         IProgress<FetchProgress>? progress,
         CancellationToken ct) =>
-        RunChunksAsync(
-            itemIds,
-            chunk => AggregatedUrl + Uri.EscapeDataString(PathName(scope.Name)) + "/" + string.Join(",", chunk),
-            (body, chunk) => AggregatedParser.Parse(body, scope, chunk, _clock.UtcNow, homeWorldId),
-            onChunk,
-            progress,
-            ct);
+        AggregatedAsync(itemIds, scope, homeWorldId, null, onChunk, progress, ct);
+
+    /// <inheritdoc />
+    public Task<FetchResult> GetAggregatedAsync(
+        IReadOnlyList<uint> itemIds,
+        MarketScope scope,
+        uint? homeWorldId,
+        Action<IReadOnlyList<uint>> onSending,
+        Func<FetchResult, CancellationToken, Task>? onChunk,
+        IProgress<FetchProgress>? progress,
+        CancellationToken ct) =>
+        AggregatedAsync(itemIds, scope, homeWorldId, onSending, onChunk, progress, ct);
+
+    /// <inheritdoc />
+    public Task<FetchResult> GetListingsAsync(
+        IReadOnlyList<uint> itemIds,
+        MarketScope dataCenter,
+        Action<IReadOnlyList<uint>> onSending,
+        Func<FetchResult, CancellationToken, Task>? onChunk,
+        IProgress<FetchProgress>? progress,
+        CancellationToken ct) =>
+        ListingsAsync(itemIds, dataCenter, onSending, onChunk, progress, ct);
 
     /// <inheritdoc />
     public Task<HistoryResult> GetHistoryAsync(
@@ -138,14 +153,7 @@ public sealed class UniversalisClient : IUniversalisClient, IBudgetedHistoryClie
         Func<FetchResult, CancellationToken, Task>? onChunk,
         IProgress<FetchProgress>? progress,
         CancellationToken ct) =>
-        RunChunksAsync(
-            itemIds,
-            chunk => ApiBase + Uri.EscapeDataString(PathName(dataCenter.Name)) + "/" + string.Join(",", chunk)
-                + "?entries=0&fields=" + (chunk.Count == 1 ? SingleListingFields : MultiListingFields),
-            (body, chunk) => ListingsParser.Parse(body, dataCenter, chunk, _clock.UtcNow),
-            onChunk,
-            progress,
-            ct);
+        ListingsAsync(itemIds, dataCenter, null, onChunk, progress, ct);
 
     /// <inheritdoc />
     public async Task<DataCentersResult> GetDataCentersAsync(CancellationToken ct)
@@ -166,6 +174,40 @@ public sealed class UniversalisClient : IUniversalisClient, IBudgetedHistoryClie
         }
     }
 
+    private Task<FetchResult> AggregatedAsync(
+        IReadOnlyList<uint> itemIds,
+        MarketScope scope,
+        uint? homeWorldId,
+        Action<IReadOnlyList<uint>>? onSending,
+        Func<FetchResult, CancellationToken, Task>? onChunk,
+        IProgress<FetchProgress>? progress,
+        CancellationToken ct) =>
+        RunChunksAsync(
+            itemIds,
+            chunk => AggregatedUrl + Uri.EscapeDataString(PathName(scope.Name)) + "/" + string.Join(",", chunk),
+            (body, chunk) => AggregatedParser.Parse(body, scope, chunk, _clock.UtcNow, homeWorldId),
+            onSending,
+            onChunk,
+            progress,
+            ct);
+
+    private Task<FetchResult> ListingsAsync(
+        IReadOnlyList<uint> itemIds,
+        MarketScope dataCenter,
+        Action<IReadOnlyList<uint>>? onSending,
+        Func<FetchResult, CancellationToken, Task>? onChunk,
+        IProgress<FetchProgress>? progress,
+        CancellationToken ct) =>
+        RunChunksAsync(
+            itemIds,
+            chunk => ApiBase + Uri.EscapeDataString(PathName(dataCenter.Name)) + "/" + string.Join(",", chunk)
+                + "?entries=0&fields=" + (chunk.Count == 1 ? SingleListingFields : MultiListingFields),
+            (body, chunk) => ListingsParser.Parse(body, dataCenter, chunk, _clock.UtcNow),
+            onSending,
+            onChunk,
+            progress,
+            ct);
+
     private async Task<((HistoryFetch Fetch, int RawCount)? Parsed, FetchFailureKind? Kind)> RequestHistoryAsync(
         uint itemId,
         MarketScope scope,
@@ -183,11 +225,11 @@ public sealed class UniversalisClient : IUniversalisClient, IBudgetedHistoryClie
 
         try
         {
-            var parsed = HistoryParser.ParseCounted(body, scope.Name, cap, itemId);
+            var parsed = HistoryParser.ParseCounted(body, scope.Name, cap, itemId, out var negative);
 
             // Sweep F1 (2026-12-12): entries were there but none could be read: an unreadable reply, never "no sales", so the pair
-            // is not recorded as fetched and is asked again next check.
-            if (parsed.RawEntryCount > 0 && parsed.Fetch.Sales.Count == 0)
+            // is not recorded as fetched and is asked again next check. A row skipped for a negative price was read (2026-12-12).
+            if (parsed.RawEntryCount > 0 && parsed.Fetch.Sales.Count == 0 && negative == 0)
             {
                 return (null, FetchFailureKind.Format);
             }
@@ -210,7 +252,7 @@ public sealed class UniversalisClient : IUniversalisClient, IBudgetedHistoryClie
     /// Waits the gap (200 ms, never below <see cref="UniversalisLimits.MinRequestGap"/>) when any request was sent before by this client (whatever its kind), then sends with
     /// the retry rules. Never waits before the client's first request.
     /// </summary>
-    private async Task<(string? Body, FetchFailureKind? Kind)> SendAsync(string url, CancellationToken ct)
+    private async Task<(string? Body, FetchFailureKind? Kind)> SendAsync(string url, CancellationToken ct, Action? beforeSend = null)
     {
         ct.ThrowIfCancellationRequested();
         if (_sentAny)
@@ -220,6 +262,7 @@ public sealed class UniversalisClient : IUniversalisClient, IBudgetedHistoryClie
         }
 
         _sentAny = true;
+        beforeSend?.Invoke();
         return await GetWithRetryAsync(url, ct).ConfigureAwait(false);
     }
 
@@ -227,6 +270,7 @@ public sealed class UniversalisClient : IUniversalisClient, IBudgetedHistoryClie
         IReadOnlyList<uint> itemIds,
         Func<IReadOnlyList<uint>, string> urlFor,
         Func<string, IReadOnlyList<uint>, ParsedAggregated> parse,
+        Action<IReadOnlyList<uint>>? onSending,
         Func<FetchResult, CancellationToken, Task>? onChunk,
         IProgress<FetchProgress>? progress,
         CancellationToken ct)
@@ -244,6 +288,7 @@ public sealed class UniversalisClient : IUniversalisClient, IBudgetedHistoryClie
 
         var chunks = (distinct.Count + ChunkSize - 1) / ChunkSize;
         var snapshots = new List<PriceSnapshot>();
+        var emptyLooks = new List<PriceSnapshot>();
         var failedIds = new List<uint>();
         var requestsFailed = 0;
         FetchFailureKind? failure = null;
@@ -252,7 +297,7 @@ public sealed class UniversalisClient : IUniversalisClient, IBudgetedHistoryClie
         {
             ct.ThrowIfCancellationRequested();
             var chunk = distinct.GetRange(i * ChunkSize, Math.Min(ChunkSize, distinct.Count - (i * ChunkSize)));
-            var (body, kind) = await SendAsync(urlFor(chunk), ct).ConfigureAwait(false);
+            var (body, kind) = await SendAsync(urlFor(chunk), ct, onSending is null ? null : () => onSending(chunk)).ConfigureAwait(false);
             ParsedAggregated? parsed = null;
             if (body is not null)
             {
@@ -277,8 +322,9 @@ public sealed class UniversalisClient : IUniversalisClient, IBudgetedHistoryClie
             else
             {
                 snapshots.AddRange(parsed.Snapshots);
+                emptyLooks.AddRange(parsed.EmptyLooks);
                 failedIds.AddRange(parsed.FailedItemIds);
-                chunkResult = new FetchResult(parsed.Snapshots, parsed.FailedItemIds, 1, 0, null);
+                chunkResult = new FetchResult(parsed.Snapshots, parsed.FailedItemIds, 1, 0, null) { EmptyLooks = parsed.EmptyLooks };
             }
 
             if (onChunk is not null)
@@ -289,7 +335,7 @@ public sealed class UniversalisClient : IUniversalisClient, IBudgetedHistoryClie
             progress?.Report(new FetchProgress(i + 1, chunks));
         }
 
-        return new FetchResult(snapshots, failedIds, chunks, requestsFailed, failure);
+        return new FetchResult(snapshots, failedIds, chunks, requestsFailed, failure) { EmptyLooks = emptyLooks };
     }
 
     private async Task<(string? Body, FetchFailureKind? Kind)> GetWithRetryAsync(string url, CancellationToken ct)

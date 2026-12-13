@@ -202,7 +202,7 @@ internal sealed class DiagnosticReportWriter : IDisposable
     {
         try
         {
-            _log.Error(ex, "[LGT] the diagnostic report could not be written");
+            _log.Error("[LGT] the diagnostic report could not be written: {Error}", LogScrub.Error(ex));
         }
         catch (Exception)
         {

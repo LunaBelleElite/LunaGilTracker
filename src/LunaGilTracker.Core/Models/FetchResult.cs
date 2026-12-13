@@ -38,4 +38,12 @@ public sealed record FetchResult(
     IReadOnlyList<uint> FailedItemIds,
     int RequestsSent,
     int RequestsFailed,
-    FetchFailureKind? Failure);
+    FetchFailureKind? Failure)
+{
+    /// <summary>
+    /// OI-160 (2026-12-12): price-less "empty looks" for a quality the aggregated reply left out while the item's other quality
+    /// came back. Written beside <see cref="Snapshots"/> so an older price of that quality can be retired, never counted as an
+    /// item written. Empty for every other fetch.
+    /// </summary>
+    public IReadOnlyList<PriceSnapshot> EmptyLooks { get; init; } = Array.Empty<PriceSnapshot>();
+}

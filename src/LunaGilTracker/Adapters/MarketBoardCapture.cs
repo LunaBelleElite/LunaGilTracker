@@ -1,6 +1,7 @@
 using Dalamud.Game.Network.Structures;
 using Dalamud.Plugin.Services;
 using LunaGilTracker.Core.Abstractions;
+using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Models;
 
 namespace LunaGilTracker.Adapters;
@@ -95,7 +96,7 @@ public sealed class MarketBoardCapture : IDisposable
     {
         if (Interlocked.Exchange(ref _logged, 1) == 0)
         {
-            _log.Error(ex, "[LGT] market capture failed on {What} (further failures are not logged)", what);
+            _log.Error("[LGT] market capture failed on {What}: {Error} (further failures are not logged)", what, LogScrub.Error(ex));
         }
     }
 }

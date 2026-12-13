@@ -54,7 +54,16 @@ public static class RequestLimiter
             + ".";
         if (plan.FreshItems > 0)
         {
-            line += $" {plan.FreshItems} checked in the last hour.";
+            line += $" {plan.FreshItems} checked in the last 15 minutes.";
+        }
+
+        // OI-86: larger past-sales retries come out of the room left under the limit, so N alone can be too low. Over the
+        // limit the budget is the confirmed total, so N is exact there.
+        var extra = Math.Min(ceiling - total, 2 * plan.HistoryRequestCount); // at most 2 larger retries per item (UniversalisClient.MaxRetryLarger)
+        if (plan.HistoryRequestCount > 0 && extra > 0)
+        {
+            line += $" Past sales may need up to {extra} more {(extra == 1 ? "request" : "requests")} if a reply is cut short,"
+                + $" never more than your limit of {ceiling}.";
         }
 
         return new LimiterVerdict

@@ -5,6 +5,7 @@ using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin.Services;
 using LunaGilTracker.Core.CrossWorld;
+using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Models;
 using LunaGilTracker.Core.Theme;
 using LunaGilTracker.Core.Ui;
@@ -130,7 +131,7 @@ public sealed class CrossWorldWindow : Window
             if (!_drawFailureLogged)
             {
                 _drawFailureLogged = true;
-                _log.Error(ex, "[LGT] Cross-world window draw failed");
+                _log.Error("[LGT] Cross-world window draw failed: {Error}", LogScrub.Error(ex));
             }
         }
     }

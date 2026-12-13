@@ -15,7 +15,8 @@ namespace LunaGilTracker.Core.History;
 /// day line per (kind, quality, UTC day). A snapshot with no price is counted but feeds no figure, and a day with no
 /// priced snapshot at all produces no line. When a day already has a day line, the two merge: counts and units add,
 /// min and max combine, and the median becomes the count-weighted mean of the two medians (truncated), the one place
-/// a median is approximate. Day lines older than <see cref="RuleSettings.RollupKeepDays"/> UTC days are dropped
+/// a median is approximate. Sales are rolled up after the read-time outlier rule of <see cref="Rules.SaleDaySeries"/>
+/// (OI-153), so a day reads the same before and after; day lines already stored are not re-filtered. Day lines older than <see cref="RuleSettings.RollupKeepDays"/> UTC days are dropped
 /// (0 keeps them forever). Output: day lines sorted by day, kind, quality, then the full-resolution lines in their
 /// original order. Compacting the output again changes nothing.</para>
 /// <para>Listings snapshots (<see cref="SnapshotSource.UniversalisListings"/>) are never rolled up (review2 R1, 2026-12-11): an old one is dropped,
@@ -173,9 +174,11 @@ public static class HistoryCompactor
 
     private static DayRollup RollUpSales(DateOnly day, Quality quality, List<SaleRecord> group)
     {
-        var prices = group.Select(s => s.UnitPrice).ToList();
+        // OI-153: the read-time outlier rule applies here too. The number left out is not stored: it would force format 2.
+        var kept = Rules.SaleDaySeries.KeptAfterOutliers(group);
+        var prices = kept.Select(s => s.UnitPrice).ToList();
         return new DayRollup(
-            RollupKind.Sales, quality, day, group.Count, SaturatingInt(group.Sum(s => (long)s.Quantity)),
+            RollupKind.Sales, quality, day, kept.Count, SaturatingInt(kept.Sum(s => (long)s.Quantity)),
             prices.Min(), Median.Of(prices), prices.Max(),
             null, Array.Empty<SnapshotSource>());
     }

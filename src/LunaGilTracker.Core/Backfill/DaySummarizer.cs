@@ -34,7 +34,11 @@ public sealed record DaySummary(
     IReadOnlyList<WorldSummary> Worlds,
     DateOnly CoveredFrom,
     DateOnly? DroppedOldestDay,
-    int OutliersExcluded);
+    int OutliersExcluded)
+{
+    /// <summary>True when the response was cut short inside the window, so its oldest day was dropped.</summary>
+    public bool CutShort { get; init; }
+}
 
 /// <summary>
 /// Turns one history response into per-(world, quality, UTC day) summaries and, for the own world, full-resolution sales
@@ -42,7 +46,7 @@ public sealed record DaySummary(
 /// </summary>
 /// <remarks>
 /// <para>Steps, in order: entries outside the window (before its start, or after now) are dropped; a truncated response
-/// drops its oldest UTC day (across every world, because the cap cut the whole response by time); mannequin sales are
+/// that holds nothing older than the window start drops its oldest UTC day (across every world, because the cap cut the whole response by time); mannequin sales are
 /// dropped; the outlier rule runs; only the wanted worlds are kept; the own world's recent sales become
 /// <see cref="SaleRecord"/>s and everything else becomes daily summaries.</para>
 /// <para>Outlier rule: for each (quality, UTC day) over the whole response, the median of that group is <c>m</c> when it has at
@@ -75,7 +79,10 @@ public static class DaySummarizer
 
         var coveredFrom = DayOf(options.WindowStart);
         DateOnly? dropped = null;
-        if (fetch.Truncated && inWindow.Count > 0)
+        // OI-37: the client judges "cut short" against the start it sent, which is earlier than the planned one. A reply holding a
+        // sale older than the planned start has every sale of the window (sales arrive newest first).
+        var cutShort = fetch.Truncated && !fetch.Sales.Any(s => s.SoldAt < options.WindowStart);
+        if (cutShort && inWindow.Count > 0)
         {
             var oldest = inWindow.Min(s => DayOf(s.SoldAt));
             dropped = oldest;
@@ -144,7 +151,7 @@ public static class DaySummarizer
             }
         }
 
-        return new DaySummary(fetch.ItemId, worlds, coveredFrom, dropped, outliers);
+        return new DaySummary(fetch.ItemId, worlds, coveredFrom, dropped, outliers) { CutShort = cutShort };
     }
 
     /// <summary>

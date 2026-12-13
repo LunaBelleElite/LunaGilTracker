@@ -2,43 +2,11 @@ using LunaGilTracker.Core.Models;
 
 namespace LunaGilTracker.Core.Cache;
 
-/// <summary>Which (scope, item) pairs the user forced past the cache window.</summary>
-public sealed class ForceSet
-{
-    private readonly HashSet<(MarketScope Scope, uint ItemId)>? _keys;
-    private readonly bool _all;
-
-    private ForceSet(bool all, HashSet<(MarketScope Scope, uint ItemId)>? keys)
-    {
-        _all = all;
-        _keys = keys;
-    }
-
-    /// <summary>Nothing forced.</summary>
-    public static ForceSet None { get; } = new ForceSet(false, null);
-
-    /// <summary>Everything forced ("check all, ignore the 1-hour wait").</summary>
-    public static ForceSet All { get; } = new ForceSet(true, null);
-
-    /// <summary>Forces just the given pairs.</summary>
-    /// <param name="keys">The pairs to force.</param>
-    /// <returns>The force set.</returns>
-    public static ForceSet Of(IEnumerable<(MarketScope Scope, uint ItemId)> keys) =>
-        new ForceSet(false, new HashSet<(MarketScope Scope, uint ItemId)>(keys));
-
-    /// <summary>Whether the pair is forced.</summary>
-    /// <param name="scope">The scope.</param>
-    /// <param name="itemId">The item.</param>
-    /// <returns>True when forced.</returns>
-    public bool Contains(MarketScope scope, uint itemId) =>
-        _all || (_keys is not null && _keys.Contains((scope, itemId)));
-}
-
 /// <summary>Decides what a check-in would fetch, per design section 3. Pure: no network, no store.</summary>
 public static class CacheEvaluator
 {
-    /// <summary>The default freshness window, used when no window is supplied.</summary>
-    public static readonly TimeSpan CacheWindow = TimeSpan.FromHours(1);
+    /// <summary>No item is asked for again within this long, by any route. Fixed; not a setting.</summary>
+    public static readonly TimeSpan CacheWindow = TimeSpan.FromMinutes(15);
 
     /// <summary>The ids per Universalis request.</summary>
     public const int ChunkSize = 100;
@@ -47,17 +15,27 @@ public static class CacheEvaluator
     /// <param name="entries">Watch entries, in watch-list order.</param>
     /// <param name="newestByKey">Newest Universalis CapturedAt per (scope, item).</param>
     /// <param name="now">The current UTC time.</param>
-    /// <param name="force">Pairs to fetch regardless of age.</param>
-    /// <param name="window">How long a snapshot stays fresh; null means <see cref="CacheWindow"/>.</param>
+    /// <param name="askedByItem">When each item was last asked for this session, answered or not; null means none.</param>
     /// <returns>The plan.</returns>
     public static CheckPlan Plan(
         IEnumerable<WatchEntry> entries,
         IReadOnlyDictionary<(MarketScope Scope, uint ItemId), DateTimeOffset> newestByKey,
         DateTimeOffset now,
-        ForceSet force,
-        TimeSpan? window = null)
+        IReadOnlyDictionary<uint, DateTimeOffset>? askedByItem = null)
     {
-        var freshFor = window ?? CacheWindow;
+        // The wait is per item: the newest look-up of it anywhere, stored or only asked for. A stamp in the future counts as
+        // now (AskBook.Stored ends how long one can do that).
+        var lastByItem = new Dictionary<uint, DateTimeOffset>();
+        var stored = newestByKey.Select(k => (k.Key.ItemId, At: k.Value));
+        foreach (var (itemId, stamped) in stored.Concat((askedByItem ?? new Dictionary<uint, DateTimeOffset>()).Select(k => (ItemId: k.Key, At: k.Value))))
+        {
+            var at = stamped > now ? now : stamped;
+            if ((!lastByItem.TryGetValue(itemId, out var best) || at > best))
+            {
+                lastByItem[itemId] = at;
+            }
+        }
+
         var seen = new HashSet<(MarketScope Scope, uint ItemId)>();
         var scopeOrder = new List<MarketScope>();
         var idsByScope = new Dictionary<MarketScope, List<uint>>();
@@ -77,10 +55,8 @@ public static class CacheEvaluator
                 continue;
             }
 
-            if (!force.Contains(entry.Scope, entry.ItemId)
-                && newestByKey.TryGetValue(key, out var stamp)
-                && stamp <= now
-                && now - stamp < freshFor)
+            if (lastByItem.TryGetValue(entry.ItemId, out var stamp)
+                && now - stamp < CacheWindow)
             {
                 fresh.Add(new FreshItem(entry.Scope, entry.ItemId, now - stamp));
                 continue;

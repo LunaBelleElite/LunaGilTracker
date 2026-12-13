@@ -7,6 +7,7 @@ using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using LunaGilTracker.Adapters;
 using LunaGilTracker.Core.Abstractions;
+using LunaGilTracker.Core.Alerts;
 using LunaGilTracker.Core.Cache;
 using LunaGilTracker.Core.CheckIn;
 using LunaGilTracker.Core.CrossWorld;
@@ -125,10 +126,11 @@ public sealed class Plugin : IDalamudPlugin
                 World = world,
                 StateStore = backfillState,
             });
+        var asks = dir is null ? null : Step("recent requests store", () => new AskFileStore(dir, Log));
         var check = client is null || writer is null || index is null
             ? null
-            : Step("check-in service", () => new CheckInService(client, writer, store, index, _clock, rules, HomeWorldId, backfill));
-        var crossWorld = store is null ? null : Step("cross-world query", () => new CrossWorldQuery(store));
+            : Step("check-in service", () => new CheckInService(client, writer, store, index, _clock, rules, HomeWorldId, backfill, asks));
+        var crossWorld = store is null ? null : Step("cross-world query", () => new CrossWorldQuery(store, (world, item) => check?.CoveredSince(world, item)));
         var crossWorldWindow = crossWorld is null || world is null
             ? null
             : Step("cross-world window", () => new CrossWorldWindow(
@@ -158,7 +160,7 @@ public sealed class Plugin : IDalamudPlugin
                 }
                 catch (Exception ex)
                 {
-                    Log.Error(ex, "[LGT] final capture drain failed");
+                    Log.Error("[LGT] final capture drain failed: {Error}", LogScrub.Error(ex));
                 }
             }));
             var capture = Step("market capture", () => new MarketBoardCapture(MarketBoard, PlayerState, sink, Log));
@@ -173,7 +175,7 @@ public sealed class Plugin : IDalamudPlugin
         HistoryWindow? history = null;
         if (query is not null && names is not null)
         {
-            history = Step("history window", () => new HistoryWindow(query, names, _clock, Log, () => _config.Theme));
+            history = Step("history window", () => new HistoryWindow(query, names, _clock, Log, () => _config.Theme, crossWorld));
         }
 
         // OI-128 (2026-12-12): every character and retainer name the plugin sees is remembered, so the report can still replace it later.
@@ -204,9 +206,11 @@ public sealed class Plugin : IDalamudPlugin
             Log));
         // Undone before the log file closes (it is closed last in Dispose): a running report is cancelled and waited for briefly.
         AddUndo("diagnostic report writer", report);
+        var alerts = store is null || world is null || names is null ? null : BuildPriceAlerts(store, world, names);
         _settingsWindow = Step("settings window", () => new SettingsWindow(_config.Settings, SaveConfig, () => _config.Ledger, v => _config.Ledger = v, Log, () => _config.Theme, t => _config.Theme = t, WorldChoiceGetter(world, check),
             () => _ledger?.EvidenceSummaries() ?? Array.Empty<RowEvidenceSummary>(), () => _ledger?.DiscoveryLineCount() ?? 0,
-            report is null ? null : report.Start, report is null ? null : () => report.Running, report is null ? null : () => report.Last));
+            report is null ? null : report.Start, report is null ? null : () => report.Running, report is null ? null : () => report.Last,
+            alerts is null ? null : () => _ = alerts.TestAsync()));
 
         if (check is not null && watch is not null && query is not null && names is not null && world is not null)
         {
@@ -227,7 +231,9 @@ public sealed class Plugin : IDalamudPlugin
                     SaveConfig,
                     ToggleLedger,
                     crossWorldWindow is null ? null : (itemId, quality, title) => ShowCrossWorld(crossWorldWindow, itemId, quality, title),
-                    () => _config.Theme));
+                    () => _config.Theme,
+                    crossWorld,
+                    alerts is null ? null : (entries, summary, startedAt) => _ = alerts.AfterCheckAsync(entries, summary, startedAt)));
         }
 
         AddWindow("gil tracker window", _gilWindow);
@@ -336,6 +342,9 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService]
     private static ICondition Condition { get; set; } = null!;
 
+    [PluginService]
+    private static IToastGui ToastGui { get; set; } = null!;
+
     /// <summary>Releases everything in reverse order of construction; each step is isolated.</summary>
     public void Dispose()
     {
@@ -354,7 +363,7 @@ public sealed class Plugin : IDalamudPlugin
             }
             catch (Exception ex)
             {
-                Log.Error(ex, "[LGT] dispose step failed: {Step}", name);
+                Log.Error("[LGT] dispose step failed: {Step}: {Error}", name, LogScrub.Error(ex));
             }
         }
 
@@ -364,11 +373,26 @@ public sealed class Plugin : IDalamudPlugin
         }
         catch (Exception ex)
         {
-            Log.Error(ex, "[LGT] dispose step failed: remove windows");
+            Log.Error("[LGT] dispose step failed: remove windows: {Error}", LogScrub.Error(ex));
         }
 
         // Last, so every dispose line above is still in the file.
         _logFile?.Dispose();
+    }
+
+    // Price alerts follow a check the user started, and the settings window's test button. Nothing else reaches them.
+    private PriceAlertService? BuildPriceAlerts(IHistoryStore store, IWorldInfo world, IItemNames names)
+    {
+        var notifier = Step("price alert notifier", () => new PriceAlertNotifier(Framework, ChatGui, ToastGui));
+        if (notifier is null)
+        {
+            return null;
+        }
+
+        AddUndo("price alert notifier", notifier);
+        return Step("price alerts", () => new PriceAlertService(
+            store, _clock, () => _config.Settings, world, names.NameOf, notifier,
+            (what, ex) => Log.Error("[LGT] {What} failed: {Error}", what, LogScrub.Error(ex))));
     }
 
     // Builds the ledger (design L11): store, service, edit and merge services, the three windows and the five adapters.
@@ -419,7 +443,7 @@ public sealed class Plugin : IDalamudPlugin
             var mergeDialog = Step("ledger merge dialog", () => new LedgerMergeDialog(store, merge, current, Log, () => _config.Theme));
             if (editor is not null && mergeDialog is not null)
             {
-                _ledgerWindow = Step("ledger window", () => new LedgerWindow(store, market, names, _clock, current, editor, mergeDialog, Log, () => _config.Theme, service.RetainerSnapshots, snapshots is null ? null : snapshots.Read));
+                _ledgerWindow = Step("ledger window", () => new LedgerWindow(store, market, names, _clock, current, editor, mergeDialog, Log, () => _config.Theme, service.RetainerSnapshots, snapshots is null ? null : snapshots.Read, service.ForgetRetainer));
                 AddWindow("ledger entry editor", editor);
                 AddWindow("ledger merge dialog", mergeDialog);
             }
@@ -480,7 +504,7 @@ public sealed class Plugin : IDalamudPlugin
             }
             catch (Exception ex)
             {
-                Log.Error(ex, "[LGT] final ledger logout failed");
+                Log.Error("[LGT] final ledger logout failed: {Error}", LogScrub.Error(ex));
             }
 
             try
@@ -489,7 +513,7 @@ public sealed class Plugin : IDalamudPlugin
             }
             catch (Exception ex)
             {
-                Log.Error(ex, "[LGT] final ledger drain failed");
+                Log.Error("[LGT] final ledger drain failed: {Error}", LogScrub.Error(ex));
             }
         }));
 
@@ -684,7 +708,7 @@ public sealed class Plugin : IDalamudPlugin
         }
         catch (Exception ex)
         {
-            Log.Error(ex, "[LGT] startup step failed, continuing without it: {Step}", what);
+            Log.Error("[LGT] startup step failed, continuing without it: {Step}: {Error}", what, LogScrub.Error(ex));
             return null;
         }
     }
@@ -697,7 +721,7 @@ public sealed class Plugin : IDalamudPlugin
         }
         catch (Exception ex)
         {
-            Log.Error(ex, "[LGT] startup step failed, continuing without it: {Step}", what);
+            Log.Error("[LGT] startup step failed, continuing without it: {Step}: {Error}", what, LogScrub.Error(ex));
             return null;
         }
     }
@@ -732,7 +756,7 @@ public sealed class Plugin : IDalamudPlugin
         }
         catch (Exception ex)
         {
-            Log.Error(ex, "[LGT] could not save the configuration");
+            Log.Error("[LGT] could not save the configuration: {Error}", LogScrub.Error(ex));
         }
     }
 
@@ -819,7 +843,7 @@ public sealed class Plugin : IDalamudPlugin
             if (!_drainLogged)
             {
                 _drainLogged = true;
-                Log.Error(ex, "[LGT] capture drain failed (further failures are not logged)");
+                Log.Error("[LGT] capture drain failed: {Error} (further failures are not logged)", LogScrub.Error(ex));
             }
         }
 
@@ -846,7 +870,7 @@ public sealed class Plugin : IDalamudPlugin
             if (!_ledgerDrainLogged)
             {
                 _ledgerDrainLogged = true;
-                Log.Error(ex, "[LGT] ledger drain failed (further failures are not logged)");
+                Log.Error("[LGT] ledger drain failed: {Error} (further failures are not logged)", LogScrub.Error(ex));
             }
         }
     }

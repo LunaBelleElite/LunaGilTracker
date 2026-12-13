@@ -40,7 +40,11 @@ public sealed class IpcApi
             var latest = _query.GetLatest(scope, itemId);
             if (latest is null)
             {
-                return Fail($"No price is stored for item {itemId} at {scope.Name}.");
+                // OI-163: a flag with a data time means a price look is stored, so the item has no listing now (sold out),
+                // which is not the same as never looked at. Either: both qualities, whichever one is watched.
+                return Fail(_query.GetFlags(scope, itemId, WatchQuality.Either).Any(f => f.DataTime is not null)
+                    ? $"Item {itemId} has no listings at {scope.Name} at its last check."
+                    : $"No price is stored for item {itemId} at {scope.Name}.");
             }
 
             Header(w, itemId, scope);

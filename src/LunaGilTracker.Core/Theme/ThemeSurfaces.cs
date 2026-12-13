@@ -19,12 +19,17 @@ public static class ThemeSurfaces
 
     /// <summary>
     /// The colour of cards drawn on the body: the panel normally, the alternate panel when the panel is already the
-    /// body, so cards stay visible against it.
+    /// body, so cards stay visible against it. When the theme's text cannot be read on that colour, the card takes the
+    /// body colour instead: readable text matters more than a visible card edge.
     /// </summary>
     /// <param name="theme">The theme.</param>
     /// <returns>The packed card colour.</returns>
-    public static uint CardColour(LedgerTheme theme) =>
-        BodyColour(theme) == theme.Page ? theme.Panel : theme.PanelAlt;
+    public static uint CardColour(LedgerTheme theme)
+    {
+        var body = BodyColour(theme);
+        var raised = body == theme.Page ? theme.Panel : theme.PanelAlt;
+        return Contrast(theme.Text, raised) >= MinTextContrast ? raised : body;
+    }
 
     /// <summary>The WCAG contrast ratio between two colours.</summary>
     /// <param name="a">The first packed colour.</param>

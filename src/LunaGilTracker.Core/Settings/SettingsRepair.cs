@@ -46,7 +46,6 @@ public static class SettingsRepair
         if (!(settings.StaleAfterHours > 0 && settings.StaleAfterHours <= 8760)) { settings.StaleAfterHours = d.StaleAfterHours; fixedNames.Add(nameof(settings.StaleAfterHours)); }
         if (settings.FullResolutionDays is < 1 or > 3650) { settings.FullResolutionDays = d.FullResolutionDays; fixedNames.Add(nameof(settings.FullResolutionDays)); }
         if (settings.RollupKeepDays is < 0 or > 36500) { settings.RollupKeepDays = d.RollupKeepDays; fixedNames.Add(nameof(settings.RollupKeepDays)); }
-        if (settings.CacheWindowMinutes is < 1 or > 1440) { settings.CacheWindowMinutes = d.CacheWindowMinutes; fixedNames.Add(nameof(settings.CacheWindowMinutes)); }
         if (settings.CaptureCoalesceSeconds is < 0 or > 3600) { settings.CaptureCoalesceSeconds = d.CaptureCoalesceSeconds; fixedNames.Add(nameof(settings.CaptureCoalesceSeconds)); }
         if (settings.CaptureReplaceMinutes is < 0 or > 1440) { settings.CaptureReplaceMinutes = d.CaptureReplaceMinutes; fixedNames.Add(nameof(settings.CaptureReplaceMinutes)); }
         if (settings.HistoryDays is < 1 or > BackfillSettings.MaxHistoryDays) { settings.HistoryDays = d.HistoryDays; fixedNames.Add(nameof(settings.HistoryDays)); }

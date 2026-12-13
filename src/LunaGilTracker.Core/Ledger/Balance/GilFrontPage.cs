@@ -32,6 +32,7 @@ public static class GilFrontPage
             .Where(e => e.Character.Equals(character) && e.At >= from && e.At <= now)
             .OrderByDescending(e => e.At)
             .ThenByDescending(e => e.RecordedAt)
+            .ThenBy(e => e.Id)
             .Take(count)
             .ToArray();
     }

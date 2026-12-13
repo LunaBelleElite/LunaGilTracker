@@ -6,7 +6,15 @@ namespace LunaGilTracker.Core.Universalis;
 /// <summary>What one aggregated response yielded.</summary>
 /// <param name="Snapshots">One snapshot per item and quality that carried any figure.</param>
 /// <param name="FailedItemIds">Requested items Universalis gave no entry for, or an entry with no figure at all, in first-seen order.</param>
-public sealed record ParsedAggregated(IReadOnlyList<PriceSnapshot> Snapshots, IReadOnlyList<uint> FailedItemIds);
+public sealed record ParsedAggregated(IReadOnlyList<PriceSnapshot> Snapshots, IReadOnlyList<uint> FailedItemIds)
+{
+    /// <summary>
+    /// OI-160 (2026-12-12): one price-less "empty look" per item and quality the reply left out, or gave no figure for, while
+    /// the item's other quality has a snapshot. Kept apart from <see cref="Snapshots"/>: not market data in itself, only
+    /// evidence that the quality was looked at and had no listing. Empty unless the aggregated parser filled it.
+    /// </summary>
+    public IReadOnlyList<PriceSnapshot> EmptyLooks { get; init; } = Array.Empty<PriceSnapshot>();
+}
 
 /// <summary>
 /// Parses a Universalis <c>/api/v2/aggregated</c> body into <see cref="PriceSnapshot"/>s. Fresh code:
@@ -26,8 +34,15 @@ public static class AggregatedParser
     /// scope. DataTime (review3 R1, 2026-12-11), from the item's <c>worldUploadTimes</c>, skipping any time that is not a
     /// usable date: a world scope takes its own world's upload time; when its world is not in the list it takes the OLDEST
     /// upload time listed (conservative: data can only look older, never fresher); when <paramref name="worldId"/> is null
-    /// (the world could not be resolved) it is null. A data-center or region scope has no single world, so it takes the
-    /// oldest upload time listed. With no usable upload time DataTime is null, and the rules fall back to CapturedAt.
+    /// (the world could not be resolved) it is null. The oldest time taken for an unlisted world is marked
+    /// <see cref="PriceSnapshot.DataTimeIsStandIn"/>. A data-center or region scope takes, per quality, the upload time of
+    /// the world holding that scope's lowest listing (<c>minListing.dc.worldId</c> or <c>minListing.region.worldId</c>,
+    /// OI-155, 2026-12-12; before: the oldest time listed). The list holds only the queried world and the worlds with those
+    /// listings, so another world's time is never used: a quality with a price but no usable world id or time has a null
+    /// DataTime, and the rules fall back to CapturedAt. A quality with no listing in the scope takes the time of the world
+    /// holding the other quality's listing at the same level; when that quality offers none it takes the oldest time listed,
+    /// not marked as a stand-in (2026-12-12; before: null, so an older stored price was never retired), and is null only when
+    /// the reply lists no usable time.
     /// </param>
     /// <returns>The parsed result.</returns>
     /// <exception cref="FormatException">Blank, not JSON, root not an object, or neither <c>results</c> nor <c>failedItems</c> is an array.</exception>
@@ -71,6 +86,7 @@ public static class AggregatedParser
             var requested = new HashSet<uint>(requestedIds);
             var seen = new HashSet<uint>();
             var snapshots = new List<PriceSnapshot>();
+            var emptyLooks = new List<PriceSnapshot>();
             if (hasResults)
             {
                 foreach (var item in results.EnumerateArray())
@@ -80,16 +96,26 @@ public static class AggregatedParser
                         continue;
                     }
 
-                    var dataTime = ReadDataTime(item, scope.Kind, worldId);
+                    // A data-center or region scope has no world of its own: each quality reads its listing's world below.
+                    var standIn = false;
+                    var dataTime = scope.Kind == ScopeKind.World ? ReadDataTime(item, worldId, true, out standIn) : null;
                     var before = snapshots.Count;
-                    AddQuality(snapshots, item, "nq", Quality.Nq, scope, id, capturedAt, dataTime);
-                    AddQuality(snapshots, item, "hq", Quality.Hq, scope, id, capturedAt, dataTime);
+                    AddQuality(snapshots, item, "nq", Quality.Nq, scope, id, capturedAt, dataTime, standIn);
+                    AddQuality(snapshots, item, "hq", Quality.Hq, scope, id, capturedAt, dataTime, standIn);
 
                     // Review3 R2: an entry with no figure at all is no market data, reported as a failed id like an
                     // item Universalis gave no entry for, never silently dropped.
                     if (snapshots.Count > before)
                     {
                         seen.Add(id);
+                    }
+
+                    // OI-160: one quality came back and the other did not: an empty look records that the other was
+                    // looked at too, so an older price of it can be retired. With neither, the item stays a failed id.
+                    if (snapshots.Count == before + 1)
+                    {
+                        var missing = snapshots[before].Key.Quality == Quality.Nq ? Quality.Hq : Quality.Nq;
+                        emptyLooks.Add(EmptyLook(item, missing, scope, id, capturedAt, dataTime, standIn));
                     }
                 }
             }
@@ -115,8 +141,42 @@ public static class AggregatedParser
                 }
             }
 
-            return new ParsedAggregated(snapshots, failed);
+            return new ParsedAggregated(snapshots, failed) { EmptyLooks = emptyLooks };
         }
+    }
+
+    // OI-160: a price-less snapshot for a quality the reply left out. Its data time follows the rule a price-less quality
+    // already follows: a world scope takes the item's own (or stand-in) time; a data-center or region scope borrows the look
+    // at the world holding the other quality's listing at the same level, else the oldest time listed.
+    private static PriceSnapshot EmptyLook(
+        JsonElement item,
+        Quality quality,
+        MarketScope scope,
+        uint id,
+        DateTimeOffset capturedAt,
+        DateTimeOffset? dataTime,
+        bool standIn)
+    {
+        if (scope.Kind != ScopeKind.World)
+        {
+            var figure = scope.Kind == ScopeKind.DataCenter ? "dc" : "region";
+            dataTime = PricelessDataTime(item, quality == Quality.Nq ? "hq" : "nq", figure);
+        }
+
+        return new PriceSnapshot(
+            new PriceKey(scope, id, quality),
+            SnapshotSource.UniversalisAggregated,
+            capturedAt,
+            dataTime,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null)
+        {
+            DataTimeIsStandIn = standIn,
+        };
     }
 
     private static void AddQuality(
@@ -127,7 +187,8 @@ public static class AggregatedParser
         MarketScope scope,
         uint id,
         DateTimeOffset capturedAt,
-        DateTimeOffset? dataTime)
+        DateTimeOffset? dataTime,
+        bool standIn)
     {
         if (!item.TryGetProperty(property, out var q) || q.ValueKind != JsonValueKind.Object)
         {
@@ -158,6 +219,18 @@ public static class AggregatedParser
             return;
         }
 
+        // OI-156: which world holds each wider lowest listing. A world id beside no usable price says nothing.
+        var dcWorld = dcMin is null ? null : ListingWorld(q, "dc");
+        var regionWorld = regionMin is null ? null : ListingWorld(q, "region");
+        if (scope.Kind != ScopeKind.World)
+        {
+            // A price is as old as its own world's upload. With no listing of its own in the scope, a quality borrows a look,
+            // so a sold-out quality can still be seen as such.
+            dataTime = min is null
+                ? PricelessDataTime(item, property == "nq" ? "hq" : "nq", scopeFigure)
+                : ReadDataTime(item, scope.Kind == ScopeKind.DataCenter ? dcWorld : regionWorld, false, out _);
+        }
+
         into.Add(new PriceSnapshot(
             new PriceKey(scope, id, quality),
             SnapshotSource.UniversalisAggregated,
@@ -168,43 +241,79 @@ public static class AggregatedParser
             regionMin,
             average,
             velocity,
-            null));
+            null)
+        {
+            DataTimeIsStandIn = standIn,
+            MinListingDataCenterWorldId = dcWorld,
+            MinListingRegionWorldId = regionWorld,
+        });
     }
 
-    private static DateTimeOffset? ReadDataTime(JsonElement item, ScopeKind kind, uint? worldId)
+    // The world holding the lowest listing of a scope figure; null when the service does not say.
+    private static uint? ListingWorld(JsonElement q, string figure) =>
+        q.TryGetProperty("minListing", out var group) && group.ValueKind == JsonValueKind.Object
+        && group.TryGetProperty(figure, out var f) && f.ValueKind == JsonValueKind.Object
+        && TryGetUInt(f, "worldId", out var id)
+            ? id
+            : null;
+
+    // The look behind a quality with no price on a data-center or region scope: the world holding the other quality's listing
+    // at the same level (a world inside the scope), else the oldest time listed.
+    private static DateTimeOffset? PricelessDataTime(JsonElement item, string sibling, string figure)
     {
-        if (kind == ScopeKind.World && worldId is null)
+        var holder = item.TryGetProperty(sibling, out var q) && q.ValueKind == JsonValueKind.Object
+            && Gil(q, "minListing", figure, "price") is not null
+                ? ListingWorld(q, figure)
+                : null;
+        return ReadDataTime(item, holder, false, out _) ?? OldestDataTime(item);
+    }
+
+    private static DateTimeOffset? OldestDataTime(JsonElement item) =>
+        UploadTimes(item).Select(t => (DateTimeOffset?)t.At).Min();
+
+    private static DateTimeOffset? ReadDataTime(JsonElement item, uint? worldId, bool oldestStandsIn, out bool standIn)
+    {
+        standIn = false;
+        if (worldId is null)
         {
             return null;
         }
 
-        if (!item.TryGetProperty("worldUploadTimes", out var times) || times.ValueKind != JsonValueKind.Array)
+        foreach (var (wid, at) in UploadTimes(item))
         {
-            return null;
-        }
-
-        DateTimeOffset? oldest = null;
-        foreach (var t in times.EnumerateArray())
-        {
-            if (t.ValueKind != JsonValueKind.Object || !TryGetUInt(t, "worldId", out var wid)
-                || !t.TryGetProperty("timestamp", out var ts) || ts.ValueKind != JsonValueKind.Number || !ts.TryGetInt64(out var ms)
-                || !TryFromUnixMilliseconds(ms, out var at))
-            {
-                continue;
-            }
-
-            if (kind == ScopeKind.World && wid == worldId)
+            if (wid == worldId)
             {
                 return at;
             }
-
-            if (oldest is null || at < oldest)
-            {
-                oldest = at;
-            }
         }
 
+        if (!oldestStandsIn)
+        {
+            return null;
+        }
+
+        var oldest = OldestDataTime(item);
+        standIn = oldest is not null;
         return oldest;
+    }
+
+    // The usable entries of the item's worldUploadTimes.
+    private static IEnumerable<(uint World, DateTimeOffset At)> UploadTimes(JsonElement item)
+    {
+        if (!item.TryGetProperty("worldUploadTimes", out var times) || times.ValueKind != JsonValueKind.Array)
+        {
+            yield break;
+        }
+
+        foreach (var t in times.EnumerateArray())
+        {
+            if (t.ValueKind == JsonValueKind.Object && TryGetUInt(t, "worldId", out var wid)
+                && t.TryGetProperty("timestamp", out var ts) && ts.ValueKind == JsonValueKind.Number && ts.TryGetInt64(out var ms)
+                && TryFromUnixMilliseconds(ms, out var at))
+            {
+                yield return (wid, at);
+            }
+        }
     }
 
     // Review3 R3: as the v0.3 parsers do, an out-of-range time is skipped rather than thrown out of the check.
@@ -240,6 +349,7 @@ public static class AggregatedParser
         return null;
     }
 
+    // OI-46: a negative price is no data. Checked before rounding, so -0.4 does not become a real 0.
     private static long? Gil(JsonElement q, string group, string figure, string field) =>
-        Num(q, group, figure, field) is { } d ? (long)Math.Round(d, MidpointRounding.AwayFromZero) : null;
+        Num(q, group, figure, field) is { } d && d >= 0 ? (long)Math.Round(d, MidpointRounding.AwayFromZero) : null;
 }

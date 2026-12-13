@@ -84,4 +84,31 @@ public static class SettingsLabels
 
     /// <summary>Label of the retainer inventory retention days.</summary>
     public const string RetainerSnapshotKeepDays = "Days to remember retainer inventory";
+
+    /// <summary>The heading of the price alerts group.</summary>
+    public const string AlertsHeading = "Price alerts";
+
+    /// <summary>Label of the alert chat line switch.</summary>
+    public const string AlertChatLine = "Write a line in chat";
+
+    /// <summary>Label of the alert banner switch.</summary>
+    public const string AlertToast = "Show a banner on screen";
+
+    /// <summary>Label of the alert sound switch.</summary>
+    public const string AlertSound = "Play a sound";
+
+    /// <summary>Label of the button that sends a sample alert.</summary>
+    public const string TestAlert = "Test alert";
+
+    /// <summary>
+    /// The warning under <see cref="MinDays"/> when it is above <see cref="MedianWindowDays"/>: the window can never
+    /// hold that many days, so no price is compared with the usual one. It only warns; no saved value is changed.
+    /// </summary>
+    /// <param name="minDays">The days of prices needed.</param>
+    /// <param name="medianWindowDays">The days used for the usual price.</param>
+    /// <returns>The warning, or null when the pair can work.</returns>
+    public static string? MinDaysWarning(int minDays, int medianWindowDays) =>
+        minDays > medianWindowDays
+            ? "This is more than the days used for the usual price, so prices are never compared with it. Lower it, or raise the days used."
+            : null;
 }

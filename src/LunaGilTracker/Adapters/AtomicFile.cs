@@ -8,7 +8,13 @@ public static class AtomicFile
 {
     private static readonly UTF8Encoding Utf8NoBom = new(false);
 
-    /// <summary>Writes <paramref name="text"/> to <c>&lt;path&gt;.tmp</c>, then moves it over <paramref name="path"/>. Creates the folder if needed.</summary>
+    /// <summary>
+    /// Writes <paramref name="text"/> to <c>&lt;path&gt;.tmp</c>, then moves it over <paramref name="path"/> through
+    /// <see cref="SharedFile.Replace"/>, so it waits for reads of that file made through <see cref="SharedFile"/>. Creates the
+    /// folder if needed.
+    /// </summary>
+    /// <remarks>The temporary file is written before any turn is taken, so two writes of the same file at once are not kept
+    /// apart here. A write that fails throws and may leave the temporary file behind.</remarks>
     /// <param name="path">The target file.</param>
     /// <param name="text">The full new content.</param>
     public static void Write(string path, string text)
@@ -27,13 +33,17 @@ public static class AtomicFile
             fs.Flush(true); // data reaches the disk before the rename, so a power cut cannot keep the rename without the data
         }
 
-        File.Move(tmp, path, true);
+        SharedFile.Replace(tmp, path);
     }
 
-    /// <summary>Reads a file as text, or returns null when it does not exist.</summary>
+    /// <summary>
+    /// Reads a file as text, or returns null when it does not exist, through <see cref="SharedFile.ReadOrNull"/>: it waits
+    /// while this process is replacing the same file, and a replace of that file waits until the read is done. Other files do
+    /// not wait. Nothing here holds off another process.
+    /// </summary>
     /// <param name="path">The file.</param>
     /// <returns>The text, or null.</returns>
-    public static string? ReadOrNull(string path) => File.Exists(path) ? File.ReadAllText(path, Utf8NoBom) : null;
+    public static string? ReadOrNull(string path) => SharedFile.ReadOrNull(path);
 
     /// <summary>Copies <paramref name="path"/> to a free .bad name and leaves the original.</summary>
     /// <param name="path">The file.</param>

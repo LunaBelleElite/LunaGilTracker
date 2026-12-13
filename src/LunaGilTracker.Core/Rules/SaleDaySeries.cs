@@ -72,17 +72,23 @@ public static class SaleDaySeries
             .ToArray();
     }
 
-    private static SaleDayValue FullResolution(DateOnly day, Quality quality, List<SaleRecord> group, bool partial)
+    /// <summary>One day's sales of one quality without the outliers; the compactor rolls up the same list (OI-153).</summary>
+    internal static List<SaleRecord> KeptAfterOutliers(List<SaleRecord> group)
     {
-        var kept = group;
-        if (group.Count >= OutlierMinLines)
+        if (group.Count < OutlierMinLines)
         {
-            var m = (Int128)Median.Of(group.Select(s => s.UnitPrice));
-            var floor = m / OutlierFactor;
-            var ceiling = m * OutlierFactor;
-            kept = group.Where(s => s.UnitPrice >= floor && s.UnitPrice <= ceiling).ToList();
+            return group;
         }
 
+        var m = (Int128)Median.Of(group.Select(s => s.UnitPrice));
+        var floor = m / OutlierFactor;
+        var ceiling = m * OutlierFactor;
+        return group.Where(s => s.UnitPrice >= floor && s.UnitPrice <= ceiling).ToList();
+    }
+
+    private static SaleDayValue FullResolution(DateOnly day, Quality quality, List<SaleRecord> group, bool partial)
+    {
+        var kept = KeptAfterOutliers(group);
         var prices = kept.Select(s => s.UnitPrice).ToList();
         var last = kept.OrderBy(s => s.SoldAt).Last();
         return new SaleDayValue(

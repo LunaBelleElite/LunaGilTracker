@@ -170,6 +170,9 @@ public static class LedgerCodec
                 if (s.RetainerId is { } retainerId) { w.WriteNumber("retainerId", retainerId); }
                 if (s.Unsure) { w.WriteBoolean("unsure", true); }
                 if (s.Gil is { } gil) { w.WriteNumber("gil", gil); }
+                // OI-116 (2026-12-12): the gil of sales inferred while the record had no identity, only when above zero (format
+                // unchanged: a reader that does not know the field ignores it).
+                if (s.InferredGil is { } inferred && inferred > 0) { w.WriteNumber("inferredGil", inferred); }
                 w.WriteStartArray("listings");
                 foreach (var l in s.Listings)
                 {
@@ -186,6 +189,9 @@ public static class LedgerCodec
 
                 w.WriteEndArray();
                 w.WriteString("lastSeen", T(s.LastSeen));
+                // OI-148 (2026-12-12): when a dropped visit moved the gil, only when set (format unchanged: a reader that does
+                // not know the field ignores it).
+                if (s.GilAsOf is { } gilAsOf) { w.WriteString("gilAsOf", T(gilAsOf)); }
                 w.WriteEndObject();
             }
 
@@ -413,7 +419,11 @@ public static class LedgerCodec
 
         // An unreadable "unsure" value reads as false and never drops the rest of the snapshot (OI-103).
         var unsure = OptBool(o, "unsure", out var mark) && mark;
-        return new RetainerSnapshot(key, gil, listings, lastSeen, name, retainerId, unsure, prices);
+        // OI-116 (2026-12-12): an unreadable or non-positive "inferredGil" reads as null and never drops the snapshot.
+        var inferredGil = Lng(o, "inferredGil") is { } inferred && inferred > 0 ? inferred : (long?)null;
+        // OI-148 (2026-12-12): an unreadable "gilAsOf" reads as null and never drops the snapshot.
+        var gilAsOf = Time(o, "gilAsOf");
+        return new RetainerSnapshot(key, gil, listings, lastSeen, name, retainerId, unsure, prices, inferredGil, gilAsOf);
     }
 
     private static bool ReadNotes(System.Text.Json.JsonElement o, out List<LedgerNote> notes)

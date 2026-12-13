@@ -2,6 +2,7 @@ using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.Inventory;
 using Dalamud.Plugin.Services;
 using LunaGilTracker.Core.Abstractions;
+using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Ledger.Abstractions;
 using LunaGilTracker.Core.Ledger.Model;
 
@@ -124,7 +125,7 @@ public sealed class CraftWatcher : IDisposable
     {
         if (Interlocked.Exchange(ref _logged, 1) == 0)
         {
-            _log.Error(ex, "[LGT] craft watcher failed on {What} (further failures are not logged)", what);
+            _log.Error("[LGT] craft watcher failed on {What}: {Error} (further failures are not logged)", what, LogScrub.Error(ex));
         }
     }
 }

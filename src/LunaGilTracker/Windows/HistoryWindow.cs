@@ -4,6 +4,7 @@ using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin.Services;
 using LunaGilTracker.Core.Abstractions;
+using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Models;
 using LunaGilTracker.Core.Theme;
 using LunaGilTracker.Core.Ui;
@@ -14,7 +15,7 @@ using LunaGilTracker.Windows.Theme;
 namespace LunaGilTracker.Windows;
 
 /// <summary>
-/// Per-item history view: one watch entry's stored day values (newest first), its typical price,
+/// Per-item history view: one watch entry's past sales (graph and table) and stored listing prices (newest first), its typical price,
 /// flag reasons and data age. It reads stored data only and never fetches anything.
 /// </summary>
 public sealed class HistoryWindow : Window
@@ -22,6 +23,9 @@ public sealed class HistoryWindow : Window
     private const int DefaultDays = 30;
 
     private readonly IPriceQuery _query;
+    private readonly ISalesHistoryQuery? _sales;
+    private PastSaleDays? _pastDays;
+    private bool _salesFailureLogged;
     private readonly IItemNames _names;
     private readonly IClock _clock;
     private readonly IPluginLog _log;
@@ -43,7 +47,10 @@ public sealed class HistoryWindow : Window
     /// <param name="names">Item id to name.</param>
     /// <param name="clock">The clock, used to word the data age.</param>
     /// <param name="log">The plugin log.</param>
-    public HistoryWindow(IPriceQuery query, IItemNames names, IClock clock, IPluginLog log, Func<ThemeSettings>? getTheme = null)
+    /// <param name="getTheme">Supplies the colour theme, read each frame; null means the default theme.</param>
+    /// <param name="sales">Stored past sales; null leaves the Past sales tab unreadable.</param>
+    public HistoryWindow(IPriceQuery query, IItemNames names, IClock clock, IPluginLog log, Func<ThemeSettings>? getTheme = null,
+        ISalesHistoryQuery? sales = null)
         : base("Luna Gil Tracker: history###LGTHistory")
     {
         _query = query;
@@ -51,7 +58,8 @@ public sealed class HistoryWindow : Window
         _clock = clock;
         _log = log;
         _getTheme = getTheme;
-        Size = new System.Numerics.Vector2(620, 460);
+        _sales = sales;
+        Size = new System.Numerics.Vector2(720, 700);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new System.Numerics.Vector2(420, 260), MaximumSize = new System.Numerics.Vector2(4000, 4000) };
     }
@@ -91,7 +99,7 @@ public sealed class HistoryWindow : Window
             if (!_drawFailureLogged)
             {
                 _drawFailureLogged = true;
-                _log.Error(ex, "[LGT] History window draw failed");
+                _log.Error("[LGT] History window draw failed: {Error}", LogScrub.Error(ex));
             }
         }
     }
@@ -124,19 +132,161 @@ public sealed class HistoryWindow : Window
 
         DrawFlags(entry);
         ImGui.Separator();
-        DrawTable(entry);
+        DrawTabs(entry);
     }
 
     private void ReadStored(WatchEntry entry)
     {
-        _flags = _query.GetFlags(entry.Scope, entry.ItemId);
-        _latest = _query.GetLatest(entry.Scope, entry.ItemId);
+        ReadPastSales(entry);
+        _flags = _query.GetFlags(entry.Scope, entry.ItemId, entry.Quality);
+        _latest = _query.GetLatest(entry.Scope, entry.ItemId, entry.Quality);
         _dayRows = _query.GetDays(entry.Scope, entry.ItemId, _days)
             .Where(d => entry.Quality == WatchQuality.Either
                 || (entry.Quality == WatchQuality.Hq) == (d.Quality == Quality.Hq))
             .OrderByDescending(d => d.Day)
             .ThenBy(d => d.Quality)
             .ToList();
+    }
+
+    // First in ReadStored, and caught: a failure here costs the Past sales tab only, and never leaves another item's lines there.
+    private void ReadPastSales(WatchEntry entry)
+    {
+        _pastDays = null;
+        if (_sales is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _pastDays = PastSales.Days(_sales, entry, _days, _clock.UtcNow);
+        }
+        catch (Exception ex)
+        {
+            if (!_salesFailureLogged)
+            {
+                _salesFailureLogged = true;
+                _log.Error("[LGT] History window could not read past sales: {Error} (further failures are not logged)", LogScrub.Error(ex));
+            }
+        }
+    }
+
+    private void DrawTabs(WatchEntry entry)
+    {
+        if (!ImGui.BeginTabBar("lgt-history-tabs"))
+        {
+            return;
+        }
+
+        try
+        {
+            var past = ImGui.BeginTabItem("Past sales");
+            Tip.Last(DialogTips.TabPastSales);
+            if (past)
+            {
+                try
+                {
+                    DrawPastSales(entry);
+                }
+                finally
+                {
+                    ImGui.EndTabItem();
+                }
+            }
+
+            var listings = ImGui.BeginTabItem("Listing prices");
+            Tip.Last(DialogTips.TabListingPrices);
+            if (listings)
+            {
+                try
+                {
+                    DrawTable(entry);
+                }
+                finally
+                {
+                    ImGui.EndTabItem();
+                }
+            }
+        }
+        finally
+        {
+            ImGui.EndTabBar();
+        }
+    }
+
+    private void DrawPastSales(WatchEntry entry)
+    {
+        var read = _pastDays;
+        if (PastSales.EmptyText(entry, read) is { } empty)
+        {
+            ImGui.TextDisabled(empty);
+            return;
+        }
+
+        var rows = read!.Rows;
+        var scale = ImGuiHelpers.GlobalScale;
+        var theme = ThemeResolver.Resolve(_getTheme?.Invoke());
+        var today = DateOnly.FromDateTime(_clock.UtcNow.UtcDateTime);
+        foreach (var (quality, series) in SaleTrendChart.Series(rows))
+        {
+            var width = Math.Max(1f, ImGui.GetContentRegionAvail().X);
+            SaleTrendGraph.Draw(quality, series, _days, today, new System.Numerics.Vector2(width, 170 * scale), theme);
+        }
+
+        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.ScrollY
+            | ImGuiTableFlags.Resizable;
+        // The table keeps a usable height under the graphs; in a short window the window itself scrolls.
+        var height = Math.Max(ImGui.GetContentRegionAvail().Y, 150 * scale);
+        if (!ImGui.BeginTable("lgt-past-sales", 7, flags, new System.Numerics.Vector2(0, height)))
+        {
+            return;
+        }
+
+        try
+        {
+            var names = new[] { LedgerWindowText.HistoryDateHeader, "Quality", "Low", "Median", "High", "Sales", "Units" };
+            var tips = new[]
+            {
+                DialogTips.PastColDate, DialogTips.PastColQuality, DialogTips.PastColLow, DialogTips.PastColMedian,
+                DialogTips.PastColHigh, DialogTips.PastColSales, DialogTips.PastColUnits,
+            };
+            foreach (var name in names)
+            {
+                ImGui.TableSetupColumn(name);
+            }
+
+            ImGui.TableSetupScrollFreeze(0, 1);
+            ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
+            for (var i = 0; i < names.Length; i++)
+            {
+                ImGui.TableSetColumnIndex(i);
+                ImGui.TableHeader(names[i]);
+                Tip.Last(tips[i]);
+            }
+
+            foreach (var d in rows)
+            {
+                ImGui.TableNextRow();
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(SaleTrendChart.DateText(d.Day, today));
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(d.Quality == Quality.Hq ? "HQ" : "NQ");
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(UiText.GilText(d.Low));
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(UiText.GilText(d.Median));
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(UiText.GilText(d.High));
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(d.Sales.ToString(CultureInfo.InvariantCulture));
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(d.Units.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+        finally
+        {
+            ImGui.EndTable();
+        }
     }
 
     private void DrawFlags(WatchEntry entry)
@@ -172,7 +322,7 @@ public sealed class HistoryWindow : Window
 
         if (latest is not null)
         {
-            ImGui.TextDisabled("Newest stored price captured " + UiText.AgoText(now - latest.CapturedAt));
+            ImGui.TextDisabled(UiText.CapturedLine(entry.Quality, latest, now));
             Tip.Last(DialogTips.HistoryCaptured);
         }
     }

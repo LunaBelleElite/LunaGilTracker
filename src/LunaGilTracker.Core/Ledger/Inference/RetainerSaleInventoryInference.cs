@@ -85,8 +85,19 @@ public sealed class RetainerSaleInventoryInference
             _open = null;
         }
 
-        if (_open is not null && (IsAnotherIdentity(_open.Last, observation) || IsAnotherRetainer(_open, observation)))
+        // OI-105 (2026-12-12, was: the identity compared with the previous look only, so a nameless look between two named
+        // retainers joined them): the new look is compared with the whole visit's identity.
+        var otherIdentity = _open is not null && IsAnotherIdentity(VisitIdentity(_open), observation);
+        Visit? closedWithTrail = null;
+        if (_open is not null && (otherIdentity || IsAnotherRetainer(_open, observation)))
         {
+            if (otherIdentity)
+            {
+                var trail = _open.Observations.FindLastIndex(o => RetainerIdentity.Has(o.RetainerName, o.RetainerId)) + 1;
+                _open.TrailFrom = trail < _open.Observations.Count ? trail : null;
+                closedWithTrail = _open.TrailFrom is null ? null : _open;
+            }
+
             _closed.Add(_open);
             _open = null;
         }
@@ -95,6 +106,10 @@ public sealed class RetainerSaleInventoryInference
         {
             _open = new Visit { Proceeds = _hintPending };
             _hintPending = false;
+            if (closedWithTrail is not null)
+            {
+                closedWithTrail.Successor = _open;
+            }
         }
 
         var visit = _open;
@@ -137,7 +152,10 @@ public sealed class RetainerSaleInventoryInference
     // record it would have matched takes those moves, or the next visit books the same gil again. Only the gil changes: no
     // listings, last-seen time or sale. A result below zero means the record is not that retainer, so it is left alone. An
     // older copy that was hidden only by holding the same gil takes the new gil too, so it stays hidden.
-    private void MoveGil(RetainerSnapshot record, long moved)
+    // OI-148 (2026-12-12, was: only the gil changed, so the retainer figure stayed good only up to the record's last look and
+    // a transfer just after the move was counted twice in the graph): each record moved remembers when (the visit's closing
+    // look) in GilAsOf; its last-seen time still does not change.
+    private void MoveGil(RetainerSnapshot record, long moved, DateTimeOffset at)
     {
         if (moved == 0 || record.Gil is not { } held || Views.Saturating.Add(held, moved) is not (>= 0 and var after))
         {
@@ -148,19 +166,19 @@ public sealed class RetainerSaleInventoryInference
             .Where(s => !ReferenceEquals(s, record) && s.Gil == held && RetainerGilView.IsRepeat(s, _snapshots))
             .OrderByDescending(s => s.LastSeen)
             .ToList();
-        _snapshots[_snapshots.IndexOf(record)] = record with { Gil = after };
+        _snapshots[_snapshots.IndexOf(record)] = record with { Gil = after, GilAsOf = at };
         foreach (var copy in hidden.Where(s => !RetainerGilView.IsRepeat(s, _snapshots)))
         {
-            _snapshots[_snapshots.IndexOf(copy)] = copy with { Gil = after };
+            _snapshots[_snapshots.IndexOf(copy)] = copy with { Gil = after, GilAsOf = at };
         }
     }
 
-    // Two looks that both carry an identity and name different retainers are never one visit. A rename keeps the id, so it
-    // does not split. When only the names can be compared, a differing name splits.
-    private static bool IsAnotherIdentity(RetainerObservation previous, RetainerObservation next) =>
-        RetainerIdentity.Has(previous.RetainerName, previous.RetainerId)
+    // A visit and a look that both carry an identity and name different retainers are never one visit. A rename keeps the
+    // id, so it does not split. When only the names can be compared, a differing name splits.
+    private static bool IsAnotherIdentity((string? Name, ulong? Id) visit, RetainerObservation next) =>
+        RetainerIdentity.Has(visit.Name, visit.Id)
         && RetainerIdentity.Has(next.RetainerName, next.RetainerId)
-        && !RetainerIdentity.Same(previous.RetainerName, previous.RetainerId, next.RetainerName, next.RetainerId);
+        && !RetainerIdentity.Same(visit.Name, visit.Id, next.RetainerName, next.RetainerId);
 
     // Looks without a retainer identity (the reader was unavailable) cannot be told apart by name, so a second retainer summoned inside the visit gap would otherwise join the
     // first one's visit. It is told apart by what a single retainer cannot do between two looks: replace every listing it
@@ -327,22 +345,60 @@ public sealed class RetainerSaleInventoryInference
     // an unexplained rise, and one snapshot was overwritten with the other retainer's listings): the visit is cut at each
     // recorded position that no paired move crosses. Each part is stored on its own; only the first part may infer, every
     // later part only refreshes or stores, and every part but the last is marked unsure. A move across a cut belongs to no
-    // part. A visit with an identity is never cut.
+    // part. A position with an identified look before it is never cut.
+    // OI-105 (2026-12-12, was: a visit with any identity was never cut, and a visit ended by another identity kept its
+    // trailing nameless looks): those trailing looks could be either retainer, so they are dropped, with their moves,
+    // unless a paired move reaches them.
     private void ProcessVisit(
         Visit visit, CharacterKey character, DateTimeOffset now, LedgerSettings settings,
         Dictionary<Guid, LedgerEntry> working, List<LedgerEntry> output, List<RetainerRiseReport> reports, List<RetainerPartReport> parts,
         List<RetainerSaleRefusal> refusals,
         ref int skipped, ref int unsure)
     {
-        var (name, id) = VisitIdentity(visit);
-        var cuts = RetainerIdentity.Has(name, id)
-            ? new List<int>()
-            : visit.Cuts.Where(c => !visit.Moves.Any(m => m.Paired && m.FromLook < c && c <= m.ToLook)).ToList();
+        // Review (2026-12-13, was: the visit the other identity opened always inferred, measured from that retainer's stored
+        // gil, so an entrust inside or just after the dropped trail became an Adjustment beside its Transfer): when this
+        // visit follows a dropped trail that held a move, or whose last read gil is not this visit's first read gil, it
+        // only refreshes.
+        var (afterTrail, trailMoved, trailGil) = (visit.AfterDroppedTrail, visit.TrailMoved, visit.TrailGil);
+        var markClosingUnsure = false;
+        if (visit.TrailFrom is { } trail && !visit.Moves.Any(m => m.Paired && m.FromLook < trail && m.ToLook >= trail))
+        {
+            var dropped = visit.Moves.Where(m => m.ToLook >= trail).ToList();
+            if (visit.Successor is { } next)
+            {
+                next.AfterDroppedTrail = true;
+                next.TrailMoved = dropped.Count > 0;
+                next.TrailGil = visit.Observations.Skip(trail).LastOrDefault(o => o.Gil is not null)?.Gil;
+            }
+
+            // A paired move in the trail is already a Transfer, and which retainer it belonged to cannot be told, so this
+            // visit's own record is marked unsure too.
+            markClosingUnsure = dropped.Any(m => m.Paired);
+            var identifiedLooks = new Visit { Proceeds = visit.Proceeds };
+            identifiedLooks.Observations.AddRange(visit.Observations.Take(trail));
+            identifiedLooks.Moves.AddRange(visit.Moves.Where(m => m.ToLook < trail));
+            identifiedLooks.Cuts.AddRange(visit.Cuts.Where(c => c < trail));
+            visit = identifiedLooks;
+        }
+
+        var trailRefreshOnly = afterTrail
+            && (trailMoved
+                || (trailGil is { } lastTrailGil && visit.Observations.FirstOrDefault(o => o.Gil is not null)?.Gil is { } firstGil
+                    && firstGil != lastTrailGil));
+        var cuts = visit.Cuts
+            .Where(c => !visit.Observations.Take(c).Any(o => RetainerIdentity.Has(o.RetainerName, o.RetainerId))
+                && !visit.Moves.Any(m => m.Paired && m.FromLook < c && c <= m.ToLook))
+            .ToList();
         if (cuts.Count == 0)
         {
             var before = refusals.Count;
-            ProcessPart(visit, false, character, now, settings, working, output, reports, refusals, ref skipped, ref unsure, out _, out var whole);
+            ProcessPart(visit, trailRefreshOnly, character, now, settings, working, output, reports, refusals, ref skipped, ref unsure, out var wholeKey, out var whole);
             parts.Add(new RetainerPartReport(visit.Observations.Count, whole, _snapshots.Count, refusals.Count - before));
+            if (markClosingUnsure)
+            {
+                MarkUnsure(wholeKey);
+            }
+
             return;
         }
 
@@ -356,8 +412,8 @@ public sealed class RetainerSaleInventoryInference
             var part = new Visit { Proceeds = visit.Proceeds };
             part.Observations.AddRange(visit.Observations.Skip(start).Take(end - start));
             part.Moves.AddRange(visit.Moves.Where(m => m.FromLook >= start && m.ToLook < end));
-            var refreshOnly = i > 0;
-            if (refreshOnly)
+            var refreshOnly = i > 0 || trailRefreshOnly;
+            if (i > 0)
             {
                 unsure++;
             }
@@ -376,6 +432,20 @@ public sealed class RetainerSaleInventoryInference
             {
                 _snapshots[index] = _snapshots[index] with { Unsure = true };
             }
+        }
+
+        if (markClosingUnsure)
+        {
+            MarkUnsure(lastKey);
+        }
+    }
+
+    private void MarkUnsure(Guid? key)
+    {
+        var index = key is { } k ? _snapshots.FindIndex(s => s.RetainerKey == k) : -1;
+        if (index >= 0)
+        {
+            _snapshots[index] = _snapshots[index] with { Unsure = true };
         }
     }
 
@@ -411,7 +481,10 @@ public sealed class RetainerSaleInventoryInference
             // A first look that really was empty (every listing sold) followed by fresh listings shares nothing with the
             // old snapshot, so the emptied-retainer rule still applies to it.
             var byListings = allEmpty ? null : FindMatch(listed.Listings, legacyOnly: false);
-            previous = byListings ?? (open.Listings.Count == 0 ? FindEmptiedRetainer(open) : null);
+            IReadOnlyList<RetainerSnapshot> emptiedTie = Array.Empty<RetainerSnapshot>();
+            previous = byListings ?? (open.Listings.Count == 0
+                ? FindEmptiedRetainer(open, visit.Observations.FirstOrDefault(o => o.Gil is not null)?.Gil, out emptiedTie)
+                : null);
 
             // Field defect (2026-12-12, was: a tie or no shared listing stored a new record, and a listing overlap with
             // another retainer's record booked the gil difference between the two as a sale): a look whose gil equals a
@@ -446,7 +519,7 @@ public sealed class RetainerSaleInventoryInference
                 }
                 else if (byListings is null)
                 {
-                    MoveGil(sameGil.Best!, PairedMoves(visit));
+                    MoveGil(sameGil.Best!, PairedMoves(visit), close.At);
                     outcome = RetainerVisitOutcome.DroppedSameGilNoOverlap;
                     return;
                 }
@@ -454,12 +527,42 @@ public sealed class RetainerSaleInventoryInference
                 inferNothing = true;
             }
 
+            // OI-109 (2026-12-12): the emptied-retainer rule tied with a listing-less nameless record and nothing else chose a
+            // record, so which retainer this was cannot be told: store nothing, infer nothing.
+            // Review (2026-12-13, was: returned without marking): as with the same-gil tie above, when a move was booked as a
+            // transfer each tied record is marked unsure, so whichever it was only refreshes next time.
+            if (previous is null && emptiedTie.Count > 0)
+            {
+                if (PairedMoves(visit) != 0)
+                {
+                    foreach (var tied in emptiedTie)
+                    {
+                        _snapshots[_snapshots.IndexOf(tied)] = tied with { Unsure = true };
+                    }
+                }
+
+                outcome = RetainerVisitOutcome.DroppedTie;
+                return;
+            }
+
             // Sweep M3 (2026-12-12, was: matched, sale inferred and the snapshot overwritten): a visit with no identity whose
             // best listing overlap is an identified snapshot cannot prove it is that retainer (the class of mis-match behind
             // the false 30.5M sale). It infers nothing, stores nothing and leaves the identified snapshot as it was.
+            // OI-149 (2026-12-12, decision D-3 option a, was: the matched record always took the visit's booked moves): the
+            // moves are applied only on exact-gil proof, the record holding the gil of the visit's first readable look. Without
+            // it the record is left as it was and, when a move was booked, marked unsure, so its next visit only refreshes and
+            // the booked transfer is never counted again as sale gil (a real sale on that visit may then be missed).
             if (previous is not null && RetainerIdentity.Has(previous.RetainerName, previous.RetainerId))
             {
-                MoveGil(previous, PairedMoves(visit));
+                if (previous.Gil is { } held && visit.Observations.FirstOrDefault(o => o.Gil is not null)?.Gil == held)
+                {
+                    MoveGil(previous, PairedMoves(visit), close.At);
+                }
+                else if (PairedMoves(visit) != 0)
+                {
+                    _snapshots[_snapshots.IndexOf(previous)] = previous with { Unsure = true };
+                }
+
                 outcome = RetainerVisitOutcome.DroppedNamelessMatchedNamed;
                 return;
             }
@@ -483,8 +586,29 @@ public sealed class RetainerSaleInventoryInference
         var index = _snapshots.IndexOf(previous);
         _snapshots[index] = new RetainerSnapshot(
             previous.RetainerKey, storedGil, close.Listings, close.At,
-            identified ? name : previous.RetainerName, identified ? id : previous.RetainerId, Prices: storedPrices);
+            identified ? name : previous.RetainerName, identified ? id : previous.RetainerId, Prices: storedPrices,
+            InferredGil: identified ? null : previous.InferredGil);
         written = previous.RetainerKey;
+
+        // OI-116 and OI-117 (2026-12-12, decision D-4 option b, was: a nameless record stored for a retainer whose name was
+        // not read stayed beside the retainer's named record, and the next named look booked again the sales inferred on it):
+        // a named look matched to its own named record folds in the nameless records seen since that record and holding the
+        // gil the look's rise is measured from (a zero gil must also share a listing). The gil they booked is taken off the
+        // rise, and they are removed.
+        var booked = 0L;
+        if (!refreshOnly && identified && RetainerIdentity.Has(previous.RetainerName, previous.RetainerId)
+            && visit.Observations.FirstOrDefault(o => o.Gil is not null)?.Gil is { } foldGil)
+        {
+            var orphans = _snapshots
+                .Where(s => IsNameless(s) && s.LastSeen > previous.LastSeen && s.Gil == foldGil
+                    && (foldGil > 0 || s.Listings.Any(listed.Listings.Contains)))
+                .ToList();
+            foreach (var orphan in orphans)
+            {
+                booked = Views.Saturating.Add(booked, orphan.InferredGil ?? 0);
+                _snapshots.RemoveAll(s => ReferenceEquals(s, orphan));
+            }
+        }
         // OI-103 (2026-12-12): a snapshot marked unsure may describe another retainer, so it is only refreshed (user ruling
         // Q1: refresh only), and so is any later part of a cut visit (Q3).
         if (previous.Unsure && !refreshOnly)
@@ -504,11 +628,29 @@ public sealed class RetainerSaleInventoryInference
         long? rise = firstRead?.Gil is { } openGil && previous.Gil is { } previousGil
             ? openGil - previousGil + visit.Moves.Where(m => m.Delta > 0 && !m.Transfer).Sum(m => m.Delta)
             : null;
+        if (booked > 0 && rise is { } measured)
+        {
+            rise = Math.Max(0, measured - booked);
+        }
 
         // With every look empty, the listings count as gone only when the gil rose (and the retainer had listings before).
         var gone = allEmpty && rise is not > 0 ? new List<Gone>() : GoneListings(previous, listed);
+
+        // OI-112 (2026-12-12, decision D-5 option a, was: the relisted look showed nothing gone and the rise was left
+        // unexplained): an empty opening look, then the very same listings again, with the gil risen, is a sell-out and an
+        // identical relist when every listing the record held is one item and quality. Gone is then judged from the opening
+        // look. Several items stay as before, since an empty first look can also be a market list read before it loaded.
+        // Review (2026-12-13, was: any rise, so a rise only inside the visit fired it): the rise must lie between the record's
+        // gil and the visit's first readable gil, where the sell-out happened.
+        if (gone.Count == 0 && rise is > 0 && firstRead?.Gil - previous.Gil > 0 && open.Listings.Count == 0 && !allEmpty && previous.Listings.Count > 0
+            && previous.Listings.All(l => l.ItemId == previous.Listings[0].ItemId && l.IsHq == previous.Listings[0].IsHq))
+        {
+            gone = GoneListings(previous, open);
+        }
+
         var originalRise = rise;
         var singleGone = gone.Count == 1;
+        var confirmed = 0L;
 
         if (settings.DetectRetainerSalesFromMessages)
         {
@@ -536,6 +678,11 @@ public sealed class RetainerSaleInventoryInference
                         rise = left - amount;
                     }
 
+                    if (message.GilDelta is > 0 and var confirmedGil)
+                    {
+                        confirmed = Views.Saturating.Add(confirmed, confirmedGil);
+                    }
+
                     var notes = message.Notes.Append(LedgerNote.InventoryConfirmed).ToList();
                     if (singleGone && originalRise is { } total && message.GilDelta != total)
                     {
@@ -558,6 +705,14 @@ public sealed class RetainerSaleInventoryInference
             }
         }
 
+        // Review (2026-12-13, was: only an inferred sale was remembered, so a message sale confirmed on a nameless record was
+        // booked again by the named look that folded it): the gil of messages confirmed here is remembered on it too.
+        if (!identified && confirmed > 0)
+        {
+            var at = _snapshots.FindIndex(s => s.RetainerKey == previous.RetainerKey);
+            _snapshots[at] = _snapshots[at] with { InferredGil = Views.Saturating.Add(_snapshots[at].InferredGil ?? 0, confirmed) };
+        }
+
         // What is left of the change once matched messages are taken off; a new inferred sale explains all of it.
         var residual = rise;
         // Fix stack 2b (2026-12-12, was: any positive rise with a listing gone was booked as its sale): when every gone listing
@@ -578,6 +733,12 @@ public sealed class RetainerSaleInventoryInference
         {
             output.Add(NewSale(character, gone, rise.Value, open.At, now));
             residual = 0;
+            if (!identified)
+            {
+                // OI-116: a sale on a record with no identity is remembered on it, for the fold above.
+                var at = _snapshots.FindIndex(s => s.RetainerKey == previous.RetainerKey);
+                _snapshots[at] = _snapshots[at] with { InferredGil = Views.Saturating.Add(_snapshots[at].InferredGil ?? 0, rise.Value) };
+            }
         }
         else if (rise is > 0)
         {
@@ -765,14 +926,40 @@ public sealed class RetainerSaleInventoryInference
     // A retainer whose last listing sold shows no listings, so there is nothing to overlap. Every listing a snapshot
     // holds is gone, so the match is the one snapshot that had listings, was taken before this look and did not hold
     // more gil than the retainer shows now. Zero or several such snapshots mean it cannot be told: no match.
-    private RetainerSnapshot? FindEmptiedRetainer(RetainerObservation open)
+    // OI-109 (2026-12-12, was: records with no listings were never counted): a nameless record that already had no listings,
+    // taken before this look and holding no more gil than the visit's first readable gil, could be the retainer seen too. When
+    // that gil is above the candidate's (so a rise would be booked as the candidate's listings sold), it is a tie: no match,
+    // and tie is set so the caller stores nothing. With no rise the match stands, as before.
+    // Review (2026-12-13): on a tie, the records it could not tell apart are passed out, so the caller can mark them unsure.
+    private RetainerSnapshot? FindEmptiedRetainer(RetainerObservation open, long? readGil, out IReadOnlyList<RetainerSnapshot> tie)
     {
+        tie = Array.Empty<RetainerSnapshot>();
         var plausible = _snapshots
             .Where(s => s.Listings.Count > 0 && s.LastSeen <= open.At
                 && !RetainerIdentity.Has(s.RetainerName, s.RetainerId)
                 && !(s.Gil is { } held && open.Gil is { } shown && shown < held))
             .Take(2).ToList();
-        return plausible.Count == 1 ? plausible[0] : null;
+        if (plausible.Count != 1)
+        {
+            return null;
+        }
+
+        var candidate = plausible[0];
+        if (readGil is { } read && candidate.Gil is { } candidateGil && read > candidateGil)
+        {
+            var listingless = _snapshots
+                .Where(s => s.Listings.Count == 0 && s.LastSeen <= open.At
+                    && !RetainerIdentity.Has(s.RetainerName, s.RetainerId)
+                    && !(s.Gil is { } held && held > read))
+                .ToList();
+            if (listingless.Count > 0)
+            {
+                tie = listingless.Prepend(candidate).ToList();
+                return null;
+            }
+        }
+
+        return candidate;
     }
 
     // The newest name and the newest id the visit's looks carried (a look can lack either).
@@ -830,6 +1017,19 @@ public sealed class RetainerSaleInventoryInference
         public List<int> Cuts { get; } = new();
 
         public bool Proceeds { get; set; }
+
+        // OI-105: where the nameless looks after the last identified one begin, when another identity closed the visit.
+        public int? TrailFrom { get; set; }
+
+        // The visit the other identity opened when it closed this one with a trail (see TrailFrom).
+        public Visit? Successor { get; set; }
+
+        // Set on a successor when its predecessor's trail was dropped: whether the trail held a move, and its last read gil.
+        public bool AfterDroppedTrail { get; set; }
+
+        public bool TrailMoved { get; set; }
+
+        public long? TrailGil { get; set; }
 
         public RetainerObservation Last => Observations[^1];
     }
