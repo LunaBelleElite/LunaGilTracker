@@ -100,7 +100,7 @@ public static class SettingsTips
     public const string RetainerVisitGap = "How many seconds without any sign of a retainer end a visit. Leaving the summoning bell ends it at once. A longer gap treats a short pause as the same visit.";
 
     /// <summary>The retainer snapshot keep days input.</summary>
-    public const string RetainerSnapshotKeepDays = "How many days the plugin remembers what a retainer was holding after you last saw it. After that it is forgotten.";
+    public const string RetainerSnapshotKeepDays = "How many days the plugin remembers a retainer whose name it never read, after you last saw it. Named retainers are never forgotten.";
 
     /// <summary>The reset ledger settings button.</summary>
     public const string ResetLedger = "Puts every ledger setting back to its default. Entries you already recorded are not deleted.";

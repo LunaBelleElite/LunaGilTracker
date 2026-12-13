@@ -122,6 +122,9 @@ public sealed class LedgerService : ILedgerSink
         _retainers = new RetainerSaleInventoryInference(newId, settings, _tracker);
     }
 
+    /// <summary>Raised for each new Transfer entry, with its character and the time of the gil reading it took.</summary>
+    public event Action<CharacterKey, DateTimeOffset>? TransferBooked;
+
     /// <summary>The character the service is recording for (as of the last drain), or null when nobody is logged in.</summary>
     public CharacterKey? CurrentCharacter
     {
@@ -697,6 +700,11 @@ public sealed class LedgerService : ILedgerSink
             {
                 _accountSum = Saturating.Add(_accountSum, entry.GilDelta!.Value);
             }
+        }
+
+        foreach (var transfer in entries.Where(e => e.Kind == LedgerKind.Transfer && e.Revision == 1).OrderBy(e => e.At))
+        {
+            Guard("the transfer reading", () => TransferBooked?.Invoke(transfer.Character, transfer.At));
         }
     }
 

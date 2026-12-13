@@ -62,6 +62,7 @@ public sealed class GilTrackerWindow : Window
     private readonly Action _openSettings;
     private readonly Func<IReadOnlyList<RetainerSnapshot>>? _getRetainers;
     private readonly ReviewDialog? _review;
+    private readonly Func<LedgerSettings>? _getSettings;
 
     private IDisposable? _style;
     private LedgerTheme _theme = ThemeResolver.Resolve(null);
@@ -89,6 +90,7 @@ public sealed class GilTrackerWindow : Window
     /// <param name="openSettings">Opens the settings window.</param>
     /// <param name="getRetainers">Reads the stored retainer snapshots for the total wealth line, or null for none. Called on each refresh, never per frame.</param>
     /// <param name="reviewDialog">The "needs a look" list the notice opens, or null for no notice.</param>
+    /// <param name="getSettings">Reads the ledger settings, for the retainer visit gap; null uses the defaults.</param>
     public GilTrackerWindow(
         ILedgerStore store,
         IGilSnapshotStore snapshots,
@@ -104,7 +106,8 @@ public sealed class GilTrackerWindow : Window
         Action openPrices,
         Action openSettings,
         Func<IReadOnlyList<RetainerSnapshot>>? getRetainers = null,
-        ReviewDialog? reviewDialog = null)
+        ReviewDialog? reviewDialog = null,
+        Func<LedgerSettings>? getSettings = null)
         : base("Luna Gil Tracker###LunaGilTrackerGil")
     {
         _store = store;
@@ -122,6 +125,7 @@ public sealed class GilTrackerWindow : Window
         _openSettings = openSettings;
         _getRetainers = getRetainers;
         _review = reviewDialog;
+        _getSettings = getSettings;
         if (_review is not null)
         {
             _review.Changed += () => _dirty = true;
@@ -259,11 +263,12 @@ public sealed class GilTrackerWindow : Window
         {
             var load = _store.Load(character);
             var snaps = _snapshots.Read(character);
-            var series = BalanceSeries.Build(character, snaps, load.Revisions, _prefs.Range, _prefs.Bucket, _zone, now);
+            var retainers = ReadRetainers();
+            var series = BalanceSeries.Build(
+                character, snaps, load.Revisions, _prefs.Range, _prefs.Bucket, _zone, now, RetainerGil.From(retainers, (_getSettings?.Invoke() ?? LedgerSettings.Default).RetainerVisitGap));
             var recent = GilFrontPage.Recent(load.Revisions, character, series.WindowStart, now, GilFrontPage.RecentCount)
                 .Select(e => RowOf(e, now))
                 .ToArray();
-            var retainers = ReadRetainers();
             var review = ReviewQueue.Build(load.Revisions, character, _zone);
             _data = new Loaded(
                 series, recent, RetainerGilView.Total(retainers), retainers.Any(r => r.Gil is not null), retainers.Count, review);
@@ -291,7 +296,8 @@ public sealed class GilTrackerWindow : Window
         }
     }
 
-    // Your own gil stays the balance in the header. This line adds the retainers' gil as a separate figure.
+    // Your own gil stays the balance in the header. This line adds the retainers' gil as a separate figure; the chart's last
+    // point is the same total.
     private void DrawWealth(Loaded data)
     {
         if (data.Series.CurrentGil is not { } own)

@@ -1,4 +1,5 @@
 using LunaGilTracker.Core.Ledger.Model;
+using LunaGilTracker.Core.Ledger.Retainers;
 using LunaGilTracker.Core.Ledger.Views;
 
 namespace LunaGilTracker.Core.Ledger.Balance;
@@ -37,6 +38,32 @@ public sealed record BalancePoint(
 /// <param name="End">The start of the next bucket.</param>
 public sealed record BucketSpan(DateTimeOffset Start, DateTimeOffset End);
 
+/// <summary>The gil the retainers hold now, and the moment that figure is good for.</summary>
+/// <param name="Total">The retainers' gil together, as <see cref="RetainerGilView.Total"/> works it out.</param>
+/// <param name="AsOf">
+/// The newest time a retainer whose gil is known was seen, plus the visit gap: a transfer is stamped with the player's gil
+/// reading, which can follow the retainer's last look. Ledger entries after it are not in the total.
+/// </param>
+public sealed record RetainerGil(long Total, DateTimeOffset AsOf)
+{
+    /// <summary>The figure for stored retainer snapshots, or null when no retainer's gil is known.</summary>
+    /// <param name="snapshots">The stored snapshots of one character.</param>
+    /// <param name="visitGap">How long after the newest look a change still belongs to it.</param>
+    /// <returns>The total and its time, or null.</returns>
+    public static RetainerGil? From(IReadOnlyList<RetainerSnapshot> snapshots, TimeSpan visitGap)
+    {
+        var seen = snapshots.Where(s => s.Gil is not null).ToArray();
+        if (seen.Length == 0)
+        {
+            return null;
+        }
+
+        var newest = seen.Max(s => s.LastSeen);
+        var asOf = newest > DateTimeOffset.MaxValue - visitGap ? DateTimeOffset.MaxValue : newest + visitGap;
+        return new RetainerGil(RetainerGilView.Total(snapshots), asOf);
+    }
+}
+
 /// <summary>The graph's points and the figures for the whole period.</summary>
 /// <param name="Points">Every bucket of the window, oldest first.</param>
 /// <param name="CurrentGil">The latest snapshot at or before now, or null when there is none.</param>
@@ -67,7 +94,11 @@ public sealed record BalanceSeriesResult(
     DateTimeOffset WindowStart,
     DateTimeOffset WindowEnd,
     long Opening,
-    IReadOnlyList<BucketSpan> Axis);
+    IReadOnlyList<BucketSpan> Axis)
+{
+    /// <summary>True when the balances are total gil: the player's plus the retainers'.</summary>
+    public bool IncludesRetainers { get; init; }
+}
 
 /// <summary>
 /// Builds the balance graph's points from snapshots and ledger entries. Sign convention as the per-day view:
@@ -92,6 +123,14 @@ public static class BalanceSeries
     /// <see cref="CraftedProfit.Compute"/> over that bucket's part of the window (lots built from the whole ledger), but all the
     /// buckets come from one pass over the ledger. Snapshots are sorted by time here, so the caller's order does not matter. Every sum and difference
     /// of gil saturates at the limits of a long instead of throwing or wrapping.
+    /// <para>
+    /// With <paramref name="retainers"/> and a gil reading, every balance figure (not <see cref="BalanceSeriesResult.CurrentGil"/>)
+    /// is the player's gil plus the retainers'. The retainers' gil at a time is the total now minus the changes after that time,
+    /// never below 0. Changes are the entries up to <see cref="RetainerGil.AsOf"/>: a transfer changes it by minus its gil, any
+    /// other entry on a retainer by its gil, except a sale read from a game message that no visit has confirmed. Later entries
+    /// are not in the total and are ignored. A transfer is placed at the first player row at or after its time. Events at one instant are all
+    /// applied before the low and high are judged. Before the first gil reading the total is held at its value at that reading.
+    /// </para>
     /// </remarks>
     /// <param name="character">Whose gil; other characters' snapshots and entries are ignored.</param>
     /// <param name="snapshots">Balance observations.</param>
@@ -100,10 +139,11 @@ public static class BalanceSeries
     /// <param name="bucket">How wide each point is.</param>
     /// <param name="zone">The zone whose local boundaries the buckets follow.</param>
     /// <param name="now">The current instant.</param>
+    /// <param name="retainers">The retainers' gil now, or null when none is known (the balances are then the player's alone).</param>
     /// <returns>The points and period figures.</returns>
     public static BalanceSeriesResult Build(
         CharacterKey character, IEnumerable<GilSnapshot> snapshots, IEnumerable<LedgerEntry> revisions,
-        GilRange range, GilBucket bucket, TimeZoneInfo zone, DateTimeOffset now)
+        GilRange range, GilBucket bucket, TimeZoneInfo zone, DateTimeOffset now, RetainerGil? retainers = null)
     {
         var all = revisions.ToArray();
         var mine = LedgerViews.Current(all).Where(e => e.Character.Equals(character) && e.At <= now).ToArray();
@@ -117,7 +157,29 @@ public static class BalanceSeries
         var (start, axisEnd) = Window(range, now, firstData);
         var absolute = snaps.Length > 0 && snaps[0].At <= now;
 
-        long balance = 0;
+        // What each entry did to the retainers' gil. suffix[i] is the sum of the changes from the i-th on, so the retainers' gil
+        // once the first i have happened is the total now minus suffix[i].
+        // A transfer moves with the player's row that holds it: the first one at or after its time (the same instant, unless the
+        // recorder stamped it later or has not stored it yet).
+        DateTimeOffset RowTime(DateTimeOffset at) => snaps.FirstOrDefault(s => s.At >= at && s.At <= now)?.At ?? at;
+        var moves = !absolute || retainers is null
+            ? Array.Empty<(DateTimeOffset At, long Change)>()
+            : mine.Where(e => e.GilDelta is not null && e.At <= retainers.AsOf && IsRetainerChange(e))
+                .Select(e => e.Kind == LedgerKind.Transfer
+                    ? (At: RowTime(e.At), Change: Saturating.Neg(e.GilDelta!.Value))
+                    : (e.At, Change: e.GilDelta!.Value))
+                .OrderBy(m => m.At)
+                .ToArray();
+        var suffix = new long[moves.Length + 1];
+        for (var i = moves.Length - 1; i >= 0; i--)
+        {
+            suffix[i] = Saturating.Add(suffix[i + 1], moves[i].Change);
+        }
+
+        var mi = 0;
+        long RetainerAt() => !absolute || retainers is null ? 0 : Math.Max(0, Saturating.Sub(retainers.Total, suffix[mi]));
+
+        long balance = 0; // the player's gil when absolute, the running sum when relative
         var si = 0;
         var ei = 0;
         if (absolute)
@@ -132,6 +194,12 @@ public static class BalanceSeries
             while (ei < deltas.Length && deltas[ei].At < start)
             {
                 ei++;
+            }
+
+            var knownFrom = snaps[0].At > start ? snaps[0].At : start;
+            while (mi < moves.Length && moves[mi].At <= knownFrom)
+            {
+                mi++;
             }
         }
         else
@@ -152,20 +220,51 @@ public static class BalanceSeries
 
         var craftedSeries = CraftedProfit.ProfitSeries(all, character, windows);
 
-        var opening = balance;
+        var opening = Saturating.Add(balance, RetainerAt());
+        var total = opening;
         var points = new List<BalancePoint>();
         var bucketIndex = 0;
         for (var from = Floor(start, bucket, zone); from <= now;)
         {
             var end = Next(from, bucket, zone);
-            long low = balance, high = balance, made = 0, spent = 0;
-            if (absolute)
+            long low = total, high = total, made = 0, spent = 0;
+            void See()
             {
-                while (si < snaps.Length && snaps[si].At < end && snaps[si].At <= now)
+                total = Saturating.Add(balance, RetainerAt());
+                low = Math.Min(low, total);
+                high = Math.Max(high, total);
+            }
+
+            // Readings and retainer changes in time order; everything at one instant happens before it is judged.
+            while (absolute)
+            {
+                DateTimeOffset? reading = si < snaps.Length && snaps[si].At < end && snaps[si].At <= now ? snaps[si].At : null;
+                DateTimeOffset? move = mi < moves.Length && moves[mi].At < end ? moves[mi].At : null;
+                if (reading is null && move is null)
+                {
+                    break;
+                }
+
+                var instant = move is null || reading <= move ? reading!.Value : move.Value;
+                var moved = false;
+                while (mi < moves.Length && moves[mi].At == instant)
+                {
+                    mi++;
+                    moved = true;
+                }
+
+                while (si < snaps.Length && snaps[si].At == instant)
                 {
                     balance = snaps[si++].Gil;
-                    low = Math.Min(low, balance);
-                    high = Math.Max(high, balance);
+                    if (!moved)
+                    {
+                        See();
+                    }
+                }
+
+                if (moved)
+                {
+                    See();
                 }
             }
 
@@ -189,13 +288,12 @@ public static class BalanceSeries
                 if (!absolute)
                 {
                     balance = Saturating.Add(balance, delta);
-                    low = Math.Min(low, balance);
-                    high = Math.Max(high, balance);
+                    See();
                 }
             }
 
             var crafted = craftedSeries[bucketIndex++];
-            points.Add(new BalancePoint(from, end, balance, low, high, made, spent, Saturating.Add(made, Saturating.Neg(spent)), crafted)
+            points.Add(new BalancePoint(from, end, total, low, high, made, spent, Saturating.Add(made, Saturating.Neg(spent)), crafted)
             {
                 HasBalance = !absolute || snaps[0].At < end,
             });
@@ -216,7 +314,7 @@ public static class BalanceSeries
             current?.Gil,
             points.Max(p => p.High),
             points.Min(p => p.Low),
-            Saturating.Add(balance, Saturating.Neg(opening)),
+            Saturating.Add(total, Saturating.Neg(opening)),
             points.Aggregate(0L, (sum, p) => Saturating.Add(sum, p.Made)),
             points.Aggregate(0L, (sum, p) => Saturating.Add(sum, p.Spent)),
             points.Aggregate(0L, (sum, p) => Saturating.Add(sum, p.Net)),
@@ -224,10 +322,20 @@ public static class BalanceSeries
             start,
             now,
             opening,
-            axis);
+            axis)
+        {
+            IncludesRetainers = absolute && retainers is not null,
+        };
     }
 
     private static bool IsRetainerAdjustment(LedgerEntry e) => e.Kind == LedgerKind.Adjustment && e.Venue == LedgerVenue.Retainer;
+
+    // Whether an entry changed the gil the retainers' stored total holds. A sale read from a game message is in it only once a
+    // visit has confirmed it; before that the stored gil is older than the sale, or the visit booked the rise itself.
+    private static bool IsRetainerChange(LedgerEntry e) =>
+        e.Kind == LedgerKind.Transfer
+        || (e.Venue == LedgerVenue.Retainer
+            && !(e.Kind == LedgerKind.Sale && e.LogMessageId is not null && !e.Notes.Contains(LedgerNote.InventoryConfirmed)));
 
     // The window's first instant and the far end of the x axis. Data younger than the range starts the window at the first
     // data and leaves the rest of the range ahead of now; all time always ends at now.

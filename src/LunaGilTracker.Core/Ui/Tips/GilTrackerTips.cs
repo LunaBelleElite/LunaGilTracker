@@ -39,16 +39,21 @@ public static class GilTrackerTips
 
     /// <summary>The View combo.</summary>
     public const string View =
-        "What the chart draws: your balance, gil made against gil spent, or what crafting earned. Hover a choice for details.";
+        "What the chart draws: your gil with your retainers' gil when it is known, gil made against spent, or crafting profit.";
 
     /// <summary>The Balance view choice.</summary>
-    public const string ViewBalance = "Your gil at the end of each bar or point.";
+    public const string ViewBalance =
+        "Your gil, with your retainers' gil when it is known, at the end of each bar or point. The retainers' past comes from your ledger.";
 
     /// <summary>The Made vs spent view choice.</summary>
     public const string ViewMadeVsSpent = "The gil that came in and the gil that went out in each bar, side by side.";
 
     /// <summary>The Crafted profit view choice.</summary>
     public const string ViewCraftedProfit = "Profit on crafted items sold in each bucket: sale price after tax, minus what the materials cost you. Unsold crafts and unpriced materials are left out.";
+
+    /// <summary>The chart's title and legend when the balance includes the retainers' gil.</summary>
+    public const string ChartTotalGil =
+        "Your gil plus every retainer's gil, as last seen. The retainers' past is worked out from your ledger, so it can be off.";
 
     /// <summary>The Refresh button.</summary>
     public const string Refresh = "Reads your ledger again right now. The page also refreshes itself every few seconds while it is open.";

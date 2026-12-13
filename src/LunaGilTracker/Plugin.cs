@@ -435,6 +435,8 @@ public sealed class Plugin : IDalamudPlugin
             if (tee is not null)
             {
                 sink = tee;
+                // A transfer too small to be recorded at once still has to show in the player's gil.
+                service.TransferBooked += recorder.RecordReading;
             }
         }
 
@@ -463,7 +465,8 @@ public sealed class Plugin : IDalamudPlugin
                     TogglePrices,
                     OpenSettings,
                     service.RetainerSnapshots,
-                    reviewDialog));
+                    reviewDialog,
+                    () => _config.Ledger));
         }
 
         // Registered before the adapters so that, undone in reverse, it runs after they are unhooked: a logout (so gil

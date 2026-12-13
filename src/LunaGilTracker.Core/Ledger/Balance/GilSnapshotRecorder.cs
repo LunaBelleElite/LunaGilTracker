@@ -22,6 +22,10 @@ public sealed class GilSnapshotRecorder
     private readonly object _lock = new();
     private readonly Dictionary<CharacterKey, GilSnapshot?> _last = new();
 
+    // Readings thinning skipped since the last stored row, each one a change from the reading before it.
+    private readonly Dictionary<CharacterKey, List<GilSnapshot>> _skipped = new();
+    private const int MaxSkipped = 32;
+
     /// <summary>Creates the recorder.</summary>
     /// <param name="store">Where snapshots are read and appended.</param>
     /// <param name="clock">The time source for the snapshot's time.</param>
@@ -53,22 +57,79 @@ public sealed class GilSnapshotRecorder
                 var reading = at ?? _clock.UtcNow;
                 if (!force && last is { } prev && !ShouldRecord(prev, reading, gil))
                 {
+                    Remember(character, prev, new GilSnapshot(character, reading, gil));
                     return;
                 }
 
                 // never store a time earlier than the last stored row, so a clock that stepped back cannot unsort the file
                 var stored = last is { } before && before.At > reading ? before.At : reading;
-                var snapshot = new GilSnapshot(character, stored, gil);
-                if (_store.Append(snapshot))
-                {
-                    _last[character] = snapshot;
-                }
+                Store(new GilSnapshot(character, stored, gil));
             }
         }
         catch (Exception)
         {
             // the store promises not to throw; a recorder that did would break the watcher that called it
         }
+    }
+
+    /// <summary>
+    /// Stores the reading observed at <paramref name="at"/> that thinning skipped, for a change the ledger booked as a
+    /// transfer. Does nothing for any other time, or when a later row is already stored.
+    /// </summary>
+    /// <param name="character">Whose gil it is.</param>
+    /// <param name="at">The reading's time.</param>
+    public void RecordReading(CharacterKey character, DateTimeOffset at)
+    {
+        try
+        {
+            lock (_lock)
+            {
+                if (_skipped.TryGetValue(character, out var list) && list.Find(s => s.At == at) is { } reading)
+                {
+                    // as in Observe: after a clock step back, never earlier than the last stored row
+                    Store(LastOf(character) is { } last && last.At > at ? reading with { At = last.At } : reading);
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // as in Observe: a recorder must never break its caller
+        }
+    }
+
+    private void Store(GilSnapshot snapshot)
+    {
+        if (!_store.Append(snapshot))
+        {
+            return;
+        }
+
+        _last[snapshot.Character] = snapshot;
+        if (_skipped.TryGetValue(snapshot.Character, out var list))
+        {
+            list.RemoveAll(s => s.At <= snapshot.At);
+        }
+    }
+
+    // Only a reading that changed the gil can be a transfer's reading, so a repeat of the one before is not kept.
+    private void Remember(CharacterKey character, GilSnapshot last, GilSnapshot reading)
+    {
+        if (!_skipped.TryGetValue(character, out var list))
+        {
+            _skipped[character] = list = new List<GilSnapshot>();
+        }
+
+        if ((list.Count > 0 ? list[^1].Gil : last.Gil) == reading.Gil)
+        {
+            return;
+        }
+
+        if (list.Count == MaxSkipped)
+        {
+            list.RemoveAt(0);
+        }
+
+        list.Add(reading);
     }
 
     private static bool ShouldRecord(GilSnapshot last, DateTimeOffset now, long gil)

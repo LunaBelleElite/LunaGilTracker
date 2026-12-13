@@ -3,6 +3,7 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
 using LunaGilTracker.Core.Ledger.Balance;
 using LunaGilTracker.Core.Theme;
+using LunaGilTracker.Core.Ui.Tips;
 
 namespace LunaGilTracker.Windows.Theme;
 
@@ -51,9 +52,13 @@ public static class LedgerChart
         reserved = true;
         var hovered = ImGui.IsItemHovered();
 
-        dl.AddText(origin, theme.Text, ChartLayout.Title(series.IsRelative));
+        dl.AddText(origin, theme.Text, ChartLayout.Title(series.IsRelative, view, series.IncludesRetainers));
         var legendY = origin.Y + line + pad;
-        DrawLegend(dl, new Vector2(origin.X, legendY), view, theme, s, line);
+        DrawLegend(dl, new Vector2(origin.X, legendY), view, series.IncludesRetainers, theme, s, line);
+        if (hovered && view == GilViewKind.Balance && series.IncludesRetainers && ImGui.GetMousePos().Y < legendY + line)
+        {
+            Tip.Show(GilTrackerTips.ChartTotalGil);
+        }
 
         if (ChartLayout.IsEmpty(series, view))
         {
@@ -65,9 +70,9 @@ public static class LedgerChart
         var top = legendY + line + (6f * s);
         var axisW = 0f;
         var layoutProbe = ChartLayout.Create(series.Points, view, 100f, 100f, s);
-        foreach (var t in layoutProbe.Ticks)
+        foreach (var t in layoutProbe.TickLabels)
         {
-            axisW = Math.Max(axisW, ImGui.CalcTextSize(ChartLayout.Compact((long)t)).X);
+            axisW = Math.Max(axisW, ImGui.CalcTextSize(t).X);
         }
 
         var plotMin = new Vector2(origin.X + axisW + (8f * s), top);
@@ -79,15 +84,16 @@ public static class LedgerChart
             return;
         }
 
-        var layout = ChartLayout.Create(series.Points, view, plotW, plotH, s, series.Axis.Count);
+        var layout = ChartLayout.Create(series.Points, view, plotW, plotH, s, series.Axis.Count, line + (2f * s));
         var zone = TimeZoneInfo.Local;
 
         // Dashed horizontal gridlines with compact value labels.
-        foreach (var tick in layout.Ticks)
+        var tickLabels = layout.TickLabels;
+        for (var t = 0; t < tickLabels.Count; t++)
         {
-            var y = plotMin.Y + layout.ValueToY(tick);
+            var y = plotMin.Y + layout.ValueToY(layout.Ticks[t]);
             Dashed(dl, plotMin.X, plotMax.X, y, theme.Rule, s);
-            var text = ChartLayout.Compact((long)tick);
+            var text = tickLabels[t];
             var tw = ImGui.CalcTextSize(text).X;
             dl.AddText(new Vector2(plotMin.X - (6f * s) - tw, y - (line / 2f)), theme.TextMuted, text);
         }
@@ -129,18 +135,18 @@ public static class LedgerChart
         }
     }
 
-    private static void DrawLegend(ImDrawListPtr dl, Vector2 at, GilViewKind view, LedgerTheme theme, float s, float line)
+    private static void DrawLegend(ImDrawListPtr dl, Vector2 at, GilViewKind view, bool includesRetainers, LedgerTheme theme, float s, float line)
     {
         var x = at.X;
         var sw = line * 0.7f;
-        foreach (var label in ChartLayout.LegendLabels(view))
+        foreach (var label in ChartLayout.LegendLabels(view, includesRetainers))
         {
             var colour = label switch
             {
                 "Made" => theme.Gain,
                 "Spent" => theme.Loss,
                 "Net" => theme.Text,
-                "Balance" => theme.Accent,
+                "Balance" or "Total gil" => theme.Accent,
                 _ => theme.Gain,
             };
             var y = at.Y + ((line - sw) / 2f);
@@ -194,10 +200,11 @@ public static class LedgerChart
 
         // High and Low labels at the buckets that hold the period extremes.
         var (hi, lo) = ChartLayout.ExtremeIndices(series.Points);
-        Label(dl, plotMin, plotMax, layout, hi, series.PeriodHigh, "High", above: true, theme, s, line);
+        var (highText, lowText) = ChartLayout.ExtremeLabels(series.PeriodHigh, series.PeriodLow);
+        Label(dl, plotMin, plotMax, layout, hi, series.PeriodHigh, "High " + highText, above: true, theme, s, line);
         if (series.PeriodLow != series.PeriodHigh)
         {
-            Label(dl, plotMin, plotMax, layout, lo, series.PeriodLow, "Low", above: false, theme, s, line);
+            Label(dl, plotMin, plotMax, layout, lo, series.PeriodLow, "Low " + lowText, above: false, theme, s, line);
         }
 
         dl.AddCircleFilled(P(0), 4f * s, theme.Accent);
@@ -207,10 +214,9 @@ public static class LedgerChart
     }
 
     private static void Label(
-        ImDrawListPtr dl, Vector2 plotMin, Vector2 plotMax, ChartLayout layout, int index, long value, string name,
+        ImDrawListPtr dl, Vector2 plotMin, Vector2 plotMax, ChartLayout layout, int index, long value, string text,
         bool above, LedgerTheme theme, float s, float line)
     {
-        var text = name + " " + ChartLayout.Compact(value);
         var tw = ImGui.CalcTextSize(text).X;
         var x = Math.Clamp(plotMin.X + layout.IndexToX(index) - (tw / 2f), plotMin.X, Math.Max(plotMin.X, plotMax.X - tw));
         var y = plotMin.Y + layout.ValueToY(value) + (above ? -line - (2f * s) : 2f * s);
@@ -273,7 +279,7 @@ public static class LedgerChart
         ImGui.PushTextWrapPos(ImGui.GetFontSize() * 24f);
         try
         {
-            foreach (var text in ChartLayout.TooltipLines(series.Points[index], view, zone))
+            foreach (var text in ChartLayout.TooltipLines(series.Points[index], view, zone, series.IncludesRetainers))
             {
                 ImGui.TextUnformatted(text);
             }

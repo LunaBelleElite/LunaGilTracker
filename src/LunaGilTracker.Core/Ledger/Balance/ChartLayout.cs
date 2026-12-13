@@ -51,9 +51,11 @@ public sealed class ChartLayout
     private readonly float _width;
     private readonly float _height;
     private readonly IReadOnlyList<ChartBar> _bars;
+    private readonly float _room;
 
-    private ChartLayout(int count, int points, float width, float height, double min, double max, IReadOnlyList<double> ticks, IReadOnlyList<ChartBar> bars)
+    private ChartLayout(int count, int points, float width, float height, double min, double max, IReadOnlyList<double> ticks, IReadOnlyList<ChartBar> bars, float room = 0f)
     {
+        _room = room;
         _count = count;
         _points = points;
         _width = width;
@@ -72,6 +74,19 @@ public sealed class ChartLayout
 
     /// <summary>Round y-axis values, ascending, three to five of them, all inside [Min, Max].</summary>
     public IReadOnlyList<double> Ticks { get; }
+
+    /// <summary>The y-axis texts, one per tick: compact, with more decimals when two ticks would otherwise read alike.</summary>
+    public IReadOnlyList<string> TickLabels => Distinct(Ticks.Select(t => (long)t).ToArray());
+
+    /// <summary>The texts of the High and Low figures: compact, with more decimals when they differ but would read alike.</summary>
+    /// <param name="high">The highest balance.</param>
+    /// <param name="low">The lowest balance.</param>
+    /// <returns>Both texts.</returns>
+    public static (string High, string Low) ExtremeLabels(long high, long low)
+    {
+        var texts = Distinct(new[] { high, low });
+        return (texts[0], texts[1]);
+    }
 
     /// <summary>The bars, one per bucket; empty for the balance view.</summary>
     public IReadOnlyList<ChartBar> Bars => _bars;
@@ -92,8 +107,12 @@ public sealed class ChartLayout
     /// <param name="plotHeight">The plot's height in pixels.</param>
     /// <param name="scale">The UI scale applied to bar thickness and gap.</param>
     /// <param name="slots">How many equal slots the x axis has; 0, or fewer than the points, means one per point.</param>
+    /// <param name="labelRoom">
+    /// The pixels the balance view keeps free above <see cref="Max"/> and below <see cref="Min"/>, so a label above the highest
+    /// point or below the lowest does not sit on the line. Ignored when it is over a quarter of the plot height.
+    /// </param>
     /// <returns>The layout.</returns>
-    public static ChartLayout Create(IReadOnlyList<BalancePoint> points, GilViewKind view, float plotWidth, float plotHeight, float scale = 1f, int slots = 0)
+    public static ChartLayout Create(IReadOnlyList<BalancePoint> points, GilViewKind view, float plotWidth, float plotHeight, float scale = 1f, int slots = 0, float labelRoom = 0f)
     {
         var n = points.Count;
         double lo, hi;
@@ -139,14 +158,15 @@ public sealed class ChartLayout
 
         var ticks = TicksIn(lo, hi, step);
         var count = Math.Max(slots, n);
-        var layout = new ChartLayout(count, n, plotWidth, plotHeight, lo, hi, ticks, Array.Empty<ChartBar>());
+        var room = !bars && labelRoom > 0f && labelRoom * 4f <= plotHeight ? labelRoom : 0f;
+        var layout = new ChartLayout(count, n, plotWidth, plotHeight, lo, hi, ticks, Array.Empty<ChartBar>(), room);
         return bars ? new ChartLayout(count, n, plotWidth, plotHeight, lo, hi, ticks, layout.BuildBars(points, view, scale)) : layout;
     }
 
     /// <summary>Maps a value to a plot y (0 at the top, the plot height at <see cref="Min"/>).</summary>
     /// <param name="value">The value.</param>
     /// <returns>The y in pixels.</returns>
-    public float ValueToY(double value) => (float)(_height - ((value - Min) / (Max - Min) * _height));
+    public float ValueToY(double value) => (float)(_height - _room - ((value - Min) / (Max - Min) * (_height - (2f * _room))));
 
     /// <summary>The x of a bucket's centre.</summary>
     /// <param name="index">The bucket index.</param>
@@ -256,7 +276,24 @@ public sealed class ChartLayout
     /// </summary>
     /// <param name="value">Gil.</param>
     /// <returns>The short text.</returns>
-    public static string Compact(long value)
+    public static string Compact(long value) => Compact(value, 0);
+
+    // The compact texts, all with the fewest extra decimals that keep different values apart. 12 extra decimals write a T value
+    // out in full, so the last round always tells them apart.
+    private static string[] Distinct(IReadOnlyList<long> values)
+    {
+        var wanted = values.Distinct().Count();
+        for (var extra = 0; ; extra++)
+        {
+            var texts = values.Select(v => Compact(v, extra)).ToArray();
+            if (extra >= 12 || texts.Distinct().Count() == wanted)
+            {
+                return texts;
+            }
+        }
+    }
+
+    private static string Compact(long value, int extra)
     {
         var abs = Math.Abs((decimal)value);
         var sign = value < 0 ? "-" : string.Empty;
@@ -272,20 +309,27 @@ public sealed class ChartLayout
             u++;
         }
 
-        var scaled = Round3(abs / units[u].Size);
+        var scaled = Round3(abs / units[u].Size, extra);
         if (scaled >= 1000 && u + 1 < units.Length)
         {
             u++;
-            scaled = Round3(abs / units[u].Size);
+            scaled = Round3(abs / units[u].Size, extra);
         }
 
-        return sign + scaled.ToString("#,##0.##", CultureInfo.InvariantCulture) + units[u].Suffix;
+        return sign + scaled.ToString("#,##0." + new string('#', 2 + extra), CultureInfo.InvariantCulture) + units[u].Suffix;
     }
 
     /// <summary>The chart's title line.</summary>
     /// <param name="isRelative">True when the series has no snapshot anchor and starts at 0.</param>
-    /// <returns>"Net since tracking began" when relative, otherwise "Gil balance".</returns>
-    public static string Title(bool isRelative) => isRelative ? "Net since tracking began" : "Gil balance";
+    /// <param name="view">The shown series.</param>
+    /// <param name="includesRetainers">True when the balances include the retainers' gil.</param>
+    /// <returns>
+    /// "Net since tracking began" when relative; "Total gil (with retainers)" for the balance view with retainers; otherwise "Gil balance".
+    /// </returns>
+    public static string Title(bool isRelative, GilViewKind view = GilViewKind.Balance, bool includesRetainers = false) =>
+        isRelative ? "Net since tracking began"
+        : includesRetainers && view == GilViewKind.Balance ? "Total gil (with retainers)"
+        : "Gil balance";
 
     /// <summary>
     /// The local-time heading of a bucket, in the style of its width (inferred from its span): hour "MMM d HH:mm", day "MMM d",
@@ -316,8 +360,9 @@ public sealed class ChartLayout
     /// <param name="point">The bucket.</param>
     /// <param name="view">The shown series.</param>
     /// <param name="zone">The zone for the heading.</param>
+    /// <param name="includesRetainers">True when the balances include the retainers' gil.</param>
     /// <returns>The lines.</returns>
-    public static IReadOnlyList<string> TooltipLines(BalancePoint point, GilViewKind view, TimeZoneInfo zone)
+    public static IReadOnlyList<string> TooltipLines(BalancePoint point, GilViewKind view, TimeZoneInfo zone, bool includesRetainers = false)
     {
         var lines = new List<string> { BucketText(point, zone) };
         if (view == GilViewKind.CraftedProfit)
@@ -328,7 +373,7 @@ public sealed class ChartLayout
 
         if (view == GilViewKind.Balance)
         {
-            lines.Add("Closing balance: " + (point.HasBalance ? Gil(point.Closing) : "not recorded yet"));
+            lines.Add((includesRetainers ? "Closing total: " : "Closing balance: ") + (point.HasBalance ? Gil(point.Closing) : "not recorded yet"));
         }
 
         lines.Add("Made: " + Gil(point.Made));
@@ -369,10 +414,11 @@ public sealed class ChartLayout
 
     /// <summary>The legend entries of a view, so colour is never the only cue.</summary>
     /// <param name="view">The shown series.</param>
+    /// <param name="includesRetainers">True when the balances include the retainers' gil.</param>
     /// <returns>The labels, in drawing order.</returns>
-    public static IReadOnlyList<string> LegendLabels(GilViewKind view) => view switch
+    public static IReadOnlyList<string> LegendLabels(GilViewKind view, bool includesRetainers = false) => view switch
     {
-        GilViewKind.Balance => new[] { "Balance" },
+        GilViewKind.Balance => new[] { includesRetainers ? "Total gil" : "Balance" },
         GilViewKind.MadeVsSpent => new[] { "Made", "Spent", "Net" },
         GilViewKind.CraftedProfit => new[] { "Crafted profit" },
         _ => Array.Empty<string>(),
@@ -380,8 +426,8 @@ public sealed class ChartLayout
 
     private static string Gil(long v) => v.ToString("N0", CultureInfo.InvariantCulture) + " gil";
 
-    private static decimal Round3(decimal scaled) =>
-        Math.Round(scaled, scaled < 10 ? 2 : scaled < 100 ? 1 : 0, MidpointRounding.AwayFromZero);
+    private static decimal Round3(decimal scaled, int extra) =>
+        Math.Round(scaled, (scaled < 10 ? 2 : scaled < 100 ? 1 : 0) + extra, MidpointRounding.AwayFromZero);
 
     /// <summary>
     /// The smallest 1, 2 or 5 times a power of ten that gives at most five ticks. The search runs to 5 x 10^20, past any

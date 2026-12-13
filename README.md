@@ -39,9 +39,10 @@ board saves its prices too.
 
 ## Track your gil
 
-This part runs by itself. You get a graph, your totals and a ledger covering market
-purchases, shop trades, crafts and retainer sales, including what your crafted
-items earned after materials. You can fix or add entries and export to CSV.
+This part runs by itself. You get a graph of your total gil (retainers included),
+your totals and a ledger covering market purchases, shop trades, crafts and
+retainer sales, including what your crafted items earned after materials. You can
+fix or add entries and export to CSV.
 
 The game doesn't always say why your gil changed, so some entries are marked as
 probable and some are left for you to look at. Retainers are read when you open

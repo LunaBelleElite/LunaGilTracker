@@ -4,7 +4,7 @@ namespace LunaGilTracker.Core.Ui.Tips;
 public static class RetainerTips
 {
     /// <summary>The Retainers tab of the ledger window.</summary>
-    public const string TabRetainers = "This character's retainers, with gil and listings at the last look. One not seen for the days kept in settings is removed the next time retainers are updated.";
+    public const string TabRetainers = "This character's retainers at the last look. An unnamed one unseen for the days kept in settings is removed the next time retainers are updated.";
 
     /// <summary>The Retainer column.</summary>
     public const string ColRetainer = "The retainer's name, or Unknown retainer if never read. An older row with no name is hidden and not counted when a newer row looks like the same retainer.";

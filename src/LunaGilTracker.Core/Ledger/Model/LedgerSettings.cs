@@ -46,6 +46,6 @@ public sealed record LedgerSettings
     /// <summary>A retainer visit ends after this long with no observation.</summary>
     public TimeSpan RetainerVisitGap { get; init; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>Retainer snapshots unseen for this many days are pruned.</summary>
+    /// <summary>Retainer snapshots with no name and no id, unseen for this many days, are pruned. Others are never pruned.</summary>
     public int RetainerSnapshotKeepDays { get; init; } = 30;
 }
