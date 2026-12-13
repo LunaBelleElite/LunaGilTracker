@@ -1,0 +1,76 @@
+name: Bug report
+description: Something isn't working right
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. A diagnostic report usually turns "it
+        broke" into something that can be chased down, so please attach one
+        if you can. Issues are public, so read the file before you attach it.
+
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Luna Gil Tracker version
+      description: Shown next to the plugin's name in `/xlplugins`. It looks like `1.0.0.0`.
+      placeholder: "1.0.0.0"
+    validations:
+      required: true
+
+  - type: input
+    id: dalamud-version
+    attributes:
+      label: Dalamud version and API level
+      description: Shown in the Dalamud settings window (`/xlsettings`), in the About section.
+      placeholder: "e.g. Dalamud 15.x, API level 15"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do?
+      description: The more exact the better. "Opened a retainer, sold one item, the ledger showed nothing" beats "it didn't work."
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: report
+    attributes:
+      label: Diagnostic report
+      description: In `/lgt config`, scroll to the bottom and press **Create diagnostic report**, then drag the text file into this box. It hides the names the plugin knows but can miss others, so read it first.
+
+  - type: textarea
+    id: xllog
+    attributes:
+      label: Relevant lines from /xllog
+      description: Optional. Lines from around the time it went wrong that mention LunaGilTracker or an error. Take out any names first.
+      render: text
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: I searched the existing issues and didn't find the same problem.
+          required: true

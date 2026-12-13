@@ -1,0 +1,440 @@
+using System.Globalization;
+using LunaGilTracker.Core.Models;
+
+namespace LunaGilTracker.Core.Ui;
+
+/// <summary>Every piece of user-facing wording the windows show, as pure functions so the exact strings can be tested.</summary>
+public static class UiText
+{
+    /// <summary>The small marker on a row whose last check failed.</summary>
+    public const string LastCheckFailedMarker = "last check failed";
+
+    private const string Dash = "-";
+    private const string JustNow = "just now";
+
+    /// <summary>Formats a data age: "just now" under a minute, "45 min", "3 h", "2 d". Null is a dash; a negative age counts as zero.</summary>
+    /// <param name="age">The age, or null when unknown.</param>
+    /// <returns>The text.</returns>
+    public static string AgeText(TimeSpan? age)
+    {
+        if (age is null)
+        {
+            return Dash;
+        }
+
+        var a = age.Value;
+        if (a < TimeSpan.FromMinutes(1))
+        {
+            return JustNow;
+        }
+
+        if (a < TimeSpan.FromHours(1))
+        {
+            return Num((int)a.TotalMinutes) + " min";
+        }
+
+        if (a < TimeSpan.FromDays(1))
+        {
+            return Num((int)a.TotalHours) + " h";
+        }
+
+        return Num((int)a.TotalDays) + " d";
+    }
+
+    /// <summary>Like <see cref="AgeText"/> but reads "3 h ago"; null reads "never".</summary>
+    /// <param name="age">The age, or null when it never happened.</param>
+    /// <returns>The text.</returns>
+    public static string AgoText(TimeSpan? age)
+    {
+        if (age is null)
+        {
+            return "never";
+        }
+
+        var t = AgeText(age);
+        return t == JustNow ? t : t + " ago";
+    }
+
+    /// <summary>Formats gil with thousands separators; null is a dash.</summary>
+    /// <param name="value">The amount, or null.</param>
+    /// <returns>The text.</returns>
+    public static string GilText(long? value)
+        => value is null ? Dash : value.Value.ToString("N0", CultureInfo.InvariantCulture);
+
+    /// <summary>The full sentence for one reason a flag fired.</summary>
+    /// <param name="flag">The flag.</param>
+    /// <param name="reason">Which of its reasons to word.</param>
+    /// <param name="nameQuality">Append ", NQ" or ", HQ" (for an entry watching either quality).</param>
+    /// <returns>The text.</returns>
+    public static string ReasonText(SaleFlag flag, FlagReason reason, bool nameQuality = false)
+    {
+        var text = reason switch
+        {
+            FlagReason.AtOrBelowTarget =>
+                "At or below your target (" + GilText(flag.CurrentLowest) + " vs target " + GilText(flag.TargetPrice) + ")",
+            FlagReason.BelowTypical =>
+                Num((int)Math.Round((flag.PercentBelowTypical ?? 0) * 100, MidpointRounding.AwayFromZero))
+                + "% below its usual price (usual " + GilText(flag.TypicalPrice)
+                + ", from " + Num(flag.TypicalDaysUsed) + (flag.TypicalDaysUsed == 1 ? " day" : " days") + ")",
+            _ => string.Empty,
+        };
+        return nameQuality ? text + ", " + (flag.Key.Quality == Quality.Hq ? "HQ" : "NQ") : text;
+    }
+
+    /// <summary>The short form of a reason for the Flag column.</summary>
+    /// <param name="reason">The reason.</param>
+    /// <returns>The text.</returns>
+    public static string ShortReasonText(FlagReason reason) => reason switch
+    {
+        FlagReason.AtOrBelowTarget => "target",
+        FlagReason.BelowTypical => "below typical",
+        _ => string.Empty,
+    };
+
+    /// <summary>The Flag column text: "On sale: target, below typical", or empty when there are no reasons.</summary>
+    /// <param name="reasons">The reasons.</param>
+    /// <returns>The text.</returns>
+    public static string FlagText(IEnumerable<FlagReason> reasons)
+    {
+        var shorts = reasons.Select(ShortReasonText).ToList();
+        return shorts.Count == 0 ? string.Empty : "On sale: " + string.Join(", ", shorts);
+    }
+
+    /// <summary>The wording of a caveat.</summary>
+    /// <param name="note">The note.</param>
+    /// <returns>The text.</returns>
+    public static string NoteText(FlagNote note) => note.Kind switch
+    {
+        FlagNoteKind.ThinSales =>
+            "sells about " + (note.SalesPerDay ?? 0).ToString("0.#", CultureInfo.InvariantCulture)
+            + " a day; a low price may not mean much",
+        FlagNoteKind.Stale => "price data is " + AgeText(note.Age) + " old",
+        FlagNoteKind.NotEnoughHistory =>
+            "not enough history (" + Num(note.DaysFound ?? 0) + " of " + Num(note.DaysRequired ?? 0) + " days)",
+        FlagNoteKind.InGamePriceOnly => "price seen in game on " + note.WorldName + " only",
+        _ => string.Empty,
+    };
+
+    /// <summary>The tooltip on a missing typical price.</summary>
+    /// <param name="daysFound">Days that had a value.</param>
+    /// <param name="daysRequired">Days needed.</param>
+    /// <returns>The text.</returns>
+    public static string TypicalTooltip(int daysFound, int daysRequired)
+        => "needs " + Num(daysRequired) + (daysRequired == 1 ? " day" : " days") + " of history, has " + Num(daysFound);
+
+    /// <summary>The Current lowest column: the price, with "(in game, world)" when it came from a capture.</summary>
+    /// <param name="price">The price, or null.</param>
+    /// <param name="inGame">True when the price came from an in-game capture.</param>
+    /// <param name="world">The world the capture was seen on.</param>
+    /// <returns>The text.</returns>
+    public static string CurrentText(long? price, bool inGame, string? world)
+    {
+        if (price is null)
+        {
+            return Dash;
+        }
+
+        return inGame ? GilText(price) + " (in game, " + world + ")" : GilText(price);
+    }
+
+    /// <summary>The line above the table.</summary>
+    /// <param name="itemsToCheck">Items that would be fetched.</param>
+    /// <param name="requests">Requests that would be sent.</param>
+    /// <param name="checkedInLastHour">Items skipped because they are fresh.</param>
+    /// <returns>The text, for example "12 items to check (1 request), 40 checked in the last hour".</returns>
+    public static string SummaryLine(int itemsToCheck, int requests, int checkedInLastHour)
+        => Num(itemsToCheck) + (itemsToCheck == 1 ? " item" : " items") + " to check ("
+           + Num(requests) + (requests == 1 ? " request" : " requests") + "), "
+           + Num(checkedInLastHour) + " checked in the last hour";
+
+    /// <summary>The summary line for a plan (the forced plan gives the forced count).</summary>
+    /// <param name="plan">The plan.</param>
+    /// <returns>The text.</returns>
+    public static string SummaryLine(CheckPlan plan)
+        => SummaryLine(plan.ToFetch.Sum(f => f.ItemIds.Count), plan.RequestCount, plan.Fresh.Count);
+
+    /// <summary>The progress line, "request n of m".</summary>
+    /// <param name="progress">The progress.</param>
+    /// <returns>The text.</returns>
+    public static string ProgressLine(FetchProgress progress)
+        => "request " + Num(progress.CompletedRequests) + " of " + Num(progress.TotalRequests);
+
+    /// <summary>Why a fetch failed, in words.</summary>
+    /// <param name="kind">The failure kind.</param>
+    /// <param name="httpStatus">The HTTP status for a refusal, if known.</param>
+    /// <returns>The text.</returns>
+    public static string FailureReason(FetchFailureKind kind, int? httpStatus = null) => kind switch
+    {
+        FetchFailureKind.Busy => "Market data busy, try again in a minute",
+        FetchFailureKind.Timeout => "No answer when asking for market data",
+        FetchFailureKind.Refused => httpStatus is null
+            ? "The market data request was refused"
+            : "The market data request was refused (HTTP " + Num(httpStatus.Value) + ")",
+        FetchFailureKind.NoData => "No market data for it",
+        FetchFailureKind.Format => "The market data reply could not be read",
+        FetchFailureKind.Cancelled => "Cancelled",
+        _ => string.Empty,
+    };
+
+    /// <summary>The check-in result line, for example "Checked 38 of 40. 2 failed (Market data busy, try again in a minute).".</summary>
+    /// <param name="result">What the fetch returned.</param>
+    /// <param name="totalItems">How many items were asked for.</param>
+    /// <param name="httpStatus">The HTTP status behind a refusal, if known.</param>
+    /// <returns>The text.</returns>
+    public static string CheckResultLine(FetchResult result, int totalItems, int? httpStatus = null)
+    {
+        if (result.Failure == FetchFailureKind.Cancelled)
+        {
+            var done = result.Snapshots.Select(s => (s.Key.Scope, s.Key.ItemId)).Distinct().Count();
+            return "Cancelled. Checked " + Num(done) + " of " + Num(totalItems) + ".";
+        }
+
+        var failed = result.FailedItemIds.Count;
+        var head = "Checked " + Num(Math.Max(0, totalItems - failed)) + " of " + Num(totalItems) + ".";
+        if (failed == 0)
+        {
+            return head;
+        }
+
+        var why = FailureReason(result.Failure ?? FetchFailureKind.NoData, httpStatus);
+        return head + " " + Num(failed) + " failed (" + why + ").";
+    }
+
+    // ---- v0.3 (design-v0.3 D2, D6, D7, D8) ----
+
+    /// <summary>Shown when the market data service stayed busy and the rest of a check was not sent.</summary>
+    public const string BusyStopText = "The market data service is busy, so the check stopped early. Listings and past sales were not sent.";
+
+    /// <summary>Shown when no world the player can reach matched a market data service data center.</summary>
+    public const string UnmatchedWorldsText = "Couldn't match your worlds to the market data service's data centers.";
+
+    /// <summary>The label of the button that cancels an over-ceiling confirmation.</summary>
+    public const string OverCeilingCancelLabel = "Cancel";
+
+    /// <summary>The result-line sentence shown when the data-center list arrived during a check but including other worlds would have gone over the request limit.</summary>
+    public const string CrossWorldDeferredText = "Other worlds were left out: including them would go over your request limit. Press Check again to include them.";
+
+    /// <summary>
+    /// The limiter summary line with its breakdown, for example
+    /// "20 items to check: 148 requests (1 price, 7 listings, 140 past sales). 12 checked in the last hour.".
+    /// Zero parts are left out of the brackets; with none left the brackets go too. The "checked in the last hour"
+    /// sentence is left out when that count is 0. The optional <c>dataCenterListRequests</c> part comes after the price part.
+    /// </summary>
+    /// <param name="items">Items to check.</param>
+    /// <param name="requests">Planned requests.</param>
+    /// <param name="priceRequests">Price requests.</param>
+    /// <param name="listingRequests">Listings requests.</param>
+    /// <param name="pastSalesRequests">Past-sales requests.</param>
+    /// <param name="checkedInLastHour">Items skipped as fresh.</param>
+    /// <param name="dataCenterListRequests">The data-center list request, 0 or 1 (a part of the total like the others); default 0.</param>
+    /// <returns>The text.</returns>
+    public static string BackfillSummaryLine(int items, int requests, int priceRequests, int listingRequests, int pastSalesRequests, int checkedInLastHour, int dataCenterListRequests = 0)
+    {
+        var parts = new List<string>();
+        if (priceRequests > 0)
+        {
+            parts.Add(Counted(priceRequests, "price", "prices"));
+        }
+
+        if (dataCenterListRequests > 0)
+        {
+            parts.Add(Counted(dataCenterListRequests, "data-center list", "data-center lists"));
+        }
+
+        if (listingRequests > 0)
+        {
+            parts.Add(Counted(listingRequests, "listing", "listings"));
+        }
+
+        if (pastSalesRequests > 0)
+        {
+            parts.Add(Counted(pastSalesRequests, "past sale", "past sales"));
+        }
+
+        // Review R11 (2026-12-11): the "N checked in the last hour." sentence is left out when N is 0 (before: always
+        // written, "0 checked in the last hour."), and the data-center list is a part of its own, so the parts add up.
+        var breakdown = parts.Count == 0 ? string.Empty : " (" + string.Join(", ", parts) + ")";
+        var line = Counted(items, "item", "items") + " to check: " + Counted(requests, "request", "requests") + breakdown + ".";
+        return checkedInLastHour > 0 ? line + " " + Num(checkedInLastHour) + " checked in the last hour." : line;
+    }
+
+    /// <summary>The over-ceiling confirmation sentence.</summary>
+    /// <param name="requests">Planned requests.</param>
+    /// <param name="ceiling">The limit.</param>
+    /// <returns>The text.</returns>
+    public static string OverCeilingText(int requests, int ceiling)
+        => "This check needs " + Counted(requests, "request", "requests") + " to the market data service, more than your limit of "
+           + Num(ceiling) + ". Send them anyway?";
+
+    /// <summary>The label of the button that sends an over-ceiling check, for example "Send 348 requests".</summary>
+    /// <param name="requests">Planned requests.</param>
+    /// <returns>The text.</returns>
+    public static string OverCeilingSendLabel(int requests) => "Send " + Counted(requests, "request", "requests");
+
+    /// <summary>
+    /// The progress line over the whole plan, for example "Request 45 of 148: past sales, item 3 of 20, data center 5 of 7.".
+    /// The item and data-center parts appear only when both of their numbers are given.
+    /// </summary>
+    /// <param name="phase">The phase.</param>
+    /// <param name="completed">Requests completed.</param>
+    /// <param name="total">Requests planned.</param>
+    /// <param name="itemIndex">Item number, or null.</param>
+    /// <param name="itemCount">Items, or null.</param>
+    /// <param name="dataCenterIndex">Data center number, or null.</param>
+    /// <param name="dataCenterCount">Data centers, or null.</param>
+    /// <returns>The text.</returns>
+    public static string BackfillProgressLine(RequestPhase phase, int completed, int total,
+        int? itemIndex = null, int? itemCount = null, int? dataCenterIndex = null, int? dataCenterCount = null)
+    {
+        var parts = new List<string>
+        {
+            phase switch
+            {
+                RequestPhase.Prices => "prices",
+                RequestPhase.DataCenterList => "data-center list",
+                RequestPhase.Listings => "listings",
+                RequestPhase.PastSales => "past sales",
+                _ => string.Empty,
+            },
+        };
+        if (itemIndex is { } i && itemCount is { } n)
+        {
+            parts.Add("item " + Num(i) + " of " + Num(n));
+        }
+
+        if (dataCenterIndex is { } d && dataCenterCount is { } c)
+        {
+            parts.Add("data center " + Num(d) + " of " + Num(c));
+        }
+
+        return "Request " + Num(completed) + " of " + Num(total) + ": " + string.Join(", ", parts) + ".";
+    }
+
+    /// <summary>
+    /// The v0.3 result line, for example "Checked 20 items: 148 requests sent, 2 larger retries. Past sales for 19 items
+    /// (1 failed: market data busy). 12 were checked in the last hour.". Zero larger retries, an empty past-sales part
+    /// (nothing written and nothing failed) and zero fresh items are left out.
+    /// </summary>
+    /// <param name="items">Items checked.</param>
+    /// <param name="requestsSent">Requests sent.</param>
+    /// <param name="largerRetries">Retry-larger requests sent.</param>
+    /// <param name="pastSalesItems">Items whose past sales were written.</param>
+    /// <param name="pastSalesFailed">Items whose past sales failed.</param>
+    /// <param name="failure">The failure kind to name, or null to name none.</param>
+    /// <param name="checkedInLastHour">Items skipped as fresh.</param>
+    /// <returns>The text.</returns>
+    public static string BackfillResultLine(int items, int requestsSent, int largerRetries, int pastSalesItems,
+        int pastSalesFailed, FetchFailureKind? failure, int checkedInLastHour)
+    {
+        var text = "Checked " + Counted(items, "item", "items") + ": " + Num(requestsSent) + (requestsSent == 1 ? " request sent" : " requests sent");
+        if (largerRetries > 0)
+        {
+            text += ", " + Counted(largerRetries, "larger retry", "larger retries");
+        }
+
+        text += ".";
+        if (pastSalesItems > 0 || pastSalesFailed > 0)
+        {
+            text += " Past sales for " + Counted(pastSalesItems, "item", "items");
+            if (pastSalesFailed > 0)
+            {
+                text += " (" + Num(pastSalesFailed) + " failed" + (failure is { } k ? ": " + ShortFailureReason(k) : string.Empty) + ")";
+            }
+
+            text += ".";
+        }
+
+        if (checkedInLastHour > 0)
+        {
+            text += " " + Num(checkedInLastHour) + (checkedInLastHour == 1 ? " was" : " were") + " checked in the last hour.";
+        }
+
+        return text;
+    }
+
+    /// <summary>The short form of a failure reason, for inside a sentence ("market data busy").</summary>
+    /// <param name="kind">The failure kind.</param>
+    /// <returns>The text.</returns>
+    public static string ShortFailureReason(FetchFailureKind kind) => kind switch
+    {
+        FetchFailureKind.Busy => "market data busy",
+        FetchFailureKind.Timeout => "no answer when asking for market data",
+        FetchFailureKind.Refused => "the market data request was refused",
+        FetchFailureKind.NoData => "no market data",
+        FetchFailureKind.Format => "unreadable reply",
+        FetchFailureKind.Cancelled => "cancelled",
+        _ => string.Empty,
+    };
+
+    /// <summary>The row note when some data centers failed, for example "Past sales: 2 of 7 data centers failed".</summary>
+    /// <param name="failed">Data centers that failed.</param>
+    /// <param name="total">Data centers asked.</param>
+    /// <returns>The text.</returns>
+    public static string PastSalesFailedNote(int failed, int total)
+        => "Past sales: " + Num(failed) + " of " + Num(total) + (total == 1 ? " data center" : " data centers") + " failed";
+
+    /// <summary>
+    /// The tooltip for the failed-note: the reason in plain words that say "market data" and never name the service (sweep F7,
+    /// 2026-12-12; before, it reused the <see cref="FailureReason"/> wording, which does).
+    /// </summary>
+    /// <param name="kind">The failure kind.</param>
+    /// <param name="httpStatus">The status for a refusal.</param>
+    /// <returns>The text.</returns>
+    public static string PastSalesFailedTooltip(FetchFailureKind kind, int? httpStatus = null) => kind switch
+    {
+        FetchFailureKind.Busy => "Market data busy, try again in a minute",
+        FetchFailureKind.Timeout => "No answer when asking for market data",
+        FetchFailureKind.Refused => httpStatus is null
+            ? "The market data request was refused"
+            : "The market data request was refused (HTTP " + Num(httpStatus.Value) + ")",
+        FetchFailureKind.NoData => "No market data for it",
+        FetchFailureKind.Format => "The market data reply could not be read",
+        FetchFailureKind.Cancelled => "Cancelled",
+        _ => string.Empty,
+    };
+
+    /// <summary>
+    /// The row note when past sales were cut off before the window's start, for example "Past sales on Chaos cover only the last
+    /// 41 days (the plugin's past-sales limit)". The cut-off is the plugin's own (the largest entry count, the larger-retry
+    /// count and the request budget), so the note names no service (sweep F7, 2026-12-12).
+    /// </summary>
+    /// <param name="dataCenter">The data center.</param>
+    /// <param name="days">Days covered.</param>
+    /// <returns>The text.</returns>
+    public static string PastSalesTruncatedNote(string dataCenter, int days)
+        => "Past sales on " + dataCenter + " cover only the last " + (days == 1 ? "day" : Num(days) + " days") + " (the plugin's past-sales limit)";
+
+    /// <summary>The coverage column text: "90 days", or "since 2026-10-02" when less than the window is covered.</summary>
+    /// <param name="days">Days in the window.</param>
+    /// <param name="coveredFrom">First covered day when less than the window, or null.</param>
+    /// <returns>The text.</returns>
+    public static string CoverageText(int days, DateOnly? coveredFrom)
+        => coveredFrom is { } from
+            ? "since " + from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            : Counted(days, "day", "days");
+
+    /// <summary>The note for watch entries left out of a check because their scope has no name, for example "2 entries skipped: scope name missing.".</summary>
+    /// <param name="entries">Entries skipped.</param>
+    /// <returns>The text.</returns>
+    public static string ScopeNameMissingNote(int entries) => Counted(entries, "entry", "entries") + " skipped: scope name missing.";
+
+    private static string Counted(int n, string one, string many) => Num(n) + " " + (n == 1 ? one : many);
+
+    private static string Num(int n) => n.ToString(CultureInfo.InvariantCulture);
+}
+
+/// <summary>The phase of a check named in the progress line.</summary>
+public enum RequestPhase
+{
+    /// <summary>The aggregated price requests.</summary>
+    Prices,
+
+    /// <summary>The data-center list.</summary>
+    DataCenterList,
+
+    /// <summary>Listings on every world.</summary>
+    Listings,
+
+    /// <summary>Past sales.</summary>
+    PastSales,
+}

@@ -1,0 +1,210 @@
+namespace LunaGilTracker.Core.Ui.Tips;
+
+/// <summary>
+/// The plain-language hover explanations for the history window, the ledger entry editor, the across-worlds window's Refresh button and the ledger merge dialog.
+/// Pure text so the exact wording can be tested; each window shows one next to the control it explains.
+/// </summary>
+public static class DialogTips
+{
+    // ---- History window ----
+
+    /// <summary>The "days shown" box.</summary>
+    public const string HistoryDaysShown = "How many past days of stored prices to list below, from 1 to 3650.";
+
+    /// <summary>A current / typical / data age line.</summary>
+    public const string HistoryFlagLine = "Current is the lowest price listed at the last check. Typical is the middle of recent days' prices, not counting today. Data age is how old that check is.";
+
+    /// <summary>The "newest stored price captured" line.</summary>
+    public const string HistoryCaptured = "When the plugin last stored a price for this item. Nothing is fetched by opening this window.";
+
+    /// <summary>Date column.</summary>
+    public const string HistoryColDate = "The day the prices were recorded. Days follow UTC (world clock time), not your local time.";
+
+    /// <summary>Quality column.</summary>
+    public const string HistoryColQuality = "HQ or NQ. High quality and normal quality prices are kept apart.";
+
+    /// <summary>Min column.</summary>
+    public const string HistoryColMin = "The lowest listing price seen on that day, in gil.";
+
+    /// <summary>Median column.</summary>
+    public const string HistoryColMedian = "The middle of that day's lowest prices, in gil, taken at each check. One odd listing moves it far less than Min or Max.";
+
+    /// <summary>Max column.</summary>
+    public const string HistoryColMax = "The highest listing price seen on that day, in gil.";
+
+    /// <summary>Samples column.</summary>
+    public const string HistoryColSamples = "How many stored price readings the figures for that day are based on.";
+
+    /// <summary>Kind column.</summary>
+    public const string HistoryColKind = "A day shown as full kept its readings one by one. A day shown as rollup had older readings squeezed into one summary.";
+
+    // ---- Ledger entry editor ----
+
+    /// <summary>The "what happened" combo when adding.</summary>
+    public const string EditorKind = "What sort of entry this is. Bought and Sold are for items, Gil change is gil with no item, and Manual is any other gil movement.";
+
+    /// <summary>The kind line when editing.</summary>
+    public const string EditorKindFixed = "The kind is fixed once an entry exists. To change it, delete the entry and add a new one.";
+
+    /// <summary>The time box.</summary>
+    public const string EditorTime = "When it happened, in your computer's local time, as year-month-day hour:minute. Seconds are optional.";
+
+    /// <summary>The item search box.</summary>
+    public const string EditorItemSearch = "Type part of an item name, or an item id number, then click a match that appears below.";
+
+    /// <summary>The clear item button.</summary>
+    public const string EditorClearItem = "Forget the chosen item so you can pick a different one.";
+
+    /// <summary>The HQ checkbox.</summary>
+    public const string EditorHq = "Tick this if the item was high quality.";
+
+    /// <summary>The quantity box.</summary>
+    public const string EditorQuantity = "How many of the item. It must be at least 1 when an item is chosen.";
+
+    /// <summary>The where combo.</summary>
+    public const string EditorVenue = "Where it happened, such as the market board. You can leave it as (not set).";
+
+    /// <summary>The price per unit box.</summary>
+    public const string EditorUnitPrice = "Gil for one item. Whole numbers only, not negative. Leave it empty if you do not know.";
+
+    /// <summary>The tax box.</summary>
+    public const string EditorTax = "Tax paid in gil, if any. Whole numbers only, not negative. Leave it empty if you do not know.";
+
+    /// <summary>The gil box for a purchase.</summary>
+    public const string EditorGilPurchase = "The total gil you spent. Type a positive number; it is recorded as gil going out. Leave it empty if unknown.";
+
+    /// <summary>The gil box for a sale.</summary>
+    public const string EditorGilSale = "The total gil you made. Type a positive number; it is recorded as gil coming in. Leave it empty if unknown.";
+
+    /// <summary>The gil box for a gil change or manual entry.</summary>
+    public const string EditorGilChange = "How much your gil changed. A positive number is gil in, a negative number is gil out. Leave it empty if unknown.";
+
+    /// <summary>The label combo.</summary>
+    public const string EditorLabel = "Why your gil changed. When editing, Keep leaves the label the game or the plugin already worked out.";
+
+    /// <summary>The reason box when a reason is required.</summary>
+    public const string EditorReasonRequired = "Why you are making this change. It is saved in the entry's history, and the button stays off until you write one.";
+
+    /// <summary>The reason box when a reason is optional.</summary>
+    public const string EditorReasonOptional = "Why you are adding this entry. It is saved in the entry's history, and you can leave it empty.";
+
+    /// <summary>The confirm button when adding.</summary>
+    public const string EditorConfirmAdd = "Saves the new entry to this character's ledger.";
+
+    /// <summary>The confirm button when editing.</summary>
+    public const string EditorConfirmEdit = "Saves your changes. The earlier version stays in the history.";
+
+    /// <summary>The confirm button when deleting.</summary>
+    public const string EditorConfirmDelete = "Marks the entry as deleted. It stays in the history and can be restored.";
+
+    /// <summary>The confirm button when restoring.</summary>
+    public const string EditorConfirmRestore = "Brings a deleted entry back as it was before it was deleted.";
+
+    /// <summary>The cancel button.</summary>
+    public const string EditorCancel = "Closes this window without saving anything.";
+
+    /// <summary>The history heading.</summary>
+    public const string EditorHistoryHeading = "Every change is saved as a new version and nothing is overwritten, so you can see how the entry changed.";
+
+    /// <summary>The entry number and short id in the history heading.</summary>
+    public const string EditorHistoryEntryId = "The entry's number in the ledger and the first 8 characters of its id. Copy ID in the ledger's right-click menu copies the whole id.";
+
+    /// <summary>Rev column.</summary>
+    public const string EditorColRev = "The version number. 1 is the original, and each change adds one.";
+
+    /// <summary>Written column.</summary>
+    public const string EditorColWritten = "When this version was saved, in your local time.";
+
+    /// <summary>State column.</summary>
+    public const string EditorColState = "What the entry looked like in this version: its item and quantity, or deleted.";
+
+    /// <summary>Gil column.</summary>
+    public const string EditorColGil = "The gil change in this version. Positive is gil in, negative is gil out.";
+
+    /// <summary>Written by column.</summary>
+    public const string EditorColWrittenBy = "Who saved this version: the plugin automatically, or you by hand. A ~ means the amount was worked out indirectly, not confirmed.";
+
+    /// <summary>Reason column.</summary>
+    public const string EditorColReason = "The reason given for this version, if there was one.";
+
+    // ---- Across-worlds window ----
+
+    /// <summary>The Refresh button of the across-worlds window (added 2026-12-12, v0.6.1 tooltip pass: its text was inline).</summary>
+    public const string CrossWorldRefresh = "Reads the stored prices again. Nothing is requested from the market data service.";
+
+    // ---- Ledger merge dialog ----
+
+    /// <summary>The source picker.</summary>
+    public const string MergeSource = "The old ledger to copy entries from. It is never changed or deleted.";
+
+    /// <summary>The target picker.</summary>
+    public const string MergeTarget = "The ledger that receives the copied entries. It starts as the character you are logged in as.";
+
+    /// <summary>The entries to copy line.</summary>
+    public const string MergeEntriesToCopy = "Entries from the old ledger that the target does not have yet. These are the ones that will be added.";
+
+    /// <summary>The duplicates line.</summary>
+    public const string MergeDuplicates = "Entries the target already has, so they are left out to avoid doubles.";
+
+    /// <summary>The conflicts line.</summary>
+    public const string MergeConflicts = "Entries the target already holds in a different version. They are skipped and nothing is overwritten.";
+
+    /// <summary>The months line.</summary>
+    public const string MergeMonths = "The months of the target ledger that will gain entries. Months follow UTC (world clock time) dates.";
+
+    /// <summary>The gil made line.</summary>
+    public const string MergeGilMade = "Total gil coming in from the entries that will be copied.";
+
+    /// <summary>The gil spent line.</summary>
+    public const string MergeGilSpent = "Total gil going out from the entries that will be copied.";
+
+    /// <summary>The no gil value line.</summary>
+    public const string MergeWithoutGil = "Entries to copy that have no gil amount recorded, so they are left out of the totals above.";
+
+    /// <summary>The reason box.</summary>
+    public const string MergeReason = "Why you are merging. It is saved with the copied entries, and the Merge button stays off until you write one.";
+
+    /// <summary>The merge button.</summary>
+    public const string MergeButton = "Copies the listed entries into the target after making a safety copy. The old ledger is not changed, and there is no undo button.";
+
+    /// <summary>The close button.</summary>
+    public const string MergeClose = "Closes this window without merging anything further.";
+
+    // ---- Editor picker options (2026-12-12, v0.6.1 tips pass; shown on each option row of the What happened, Where and Label pickers) ----
+
+    /// <summary>The Bought option of the What happened picker.</summary>
+    public const string EditorKindBought = "Gil you spent buying an item.";
+
+    /// <summary>The Sold option of the What happened picker.</summary>
+    public const string EditorKindSold = "Gil you got from selling an item.";
+
+    /// <summary>The Gil change option of the What happened picker.</summary>
+    public const string EditorKindGilChange = "Gil that moved with no item, such as a reward, a repair or a teleport.";
+
+    /// <summary>The Manual option of the What happened picker.</summary>
+    public const string EditorKindManual = "Any other gil movement that you want to record by hand.";
+
+    /// <summary>The (not set) option of the Where picker.</summary>
+    public const string EditorVenueNotSet = "No place is recorded for this entry.";
+
+    /// <summary>The Keep option of the Label picker.</summary>
+    public const string EditorLabelKeep = "Keeps the label the game or the plugin already worked out for this entry.";
+
+    /// <summary>The Teleport option of the Label picker.</summary>
+    public const string EditorLabelTeleport = "Gil spent on a teleport.";
+
+    /// <summary>The Repair option of the Label picker.</summary>
+    public const string EditorLabelRepair = "Gil spent on repairs.";
+
+    /// <summary>The Vendor option of the Label picker.</summary>
+    public const string EditorLabelVendor = "Gil spent at, or earned from, an NPC shop.";
+
+    /// <summary>The Reward option of the Label picker.</summary>
+    public const string EditorLabelReward = "Gil given to you as a reward.";
+
+    /// <summary>The Mail option of the Label picker.</summary>
+    public const string EditorLabelMail = "Gil sent or received by mail.";
+
+    /// <summary>The Other option of the Label picker.</summary>
+    public const string EditorLabelOther = "Any other reason your gil changed.";
+}

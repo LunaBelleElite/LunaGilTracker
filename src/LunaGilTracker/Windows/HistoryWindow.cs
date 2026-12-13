@@ -1,0 +1,251 @@
+using System.Globalization;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Utility;
+using Dalamud.Interface.Windowing;
+using Dalamud.Plugin.Services;
+using LunaGilTracker.Core.Abstractions;
+using LunaGilTracker.Core.Models;
+using LunaGilTracker.Core.Theme;
+using LunaGilTracker.Core.Ui;
+using LunaGilTracker.Core.Ui.Tips;
+using LunaGilTracker.Core.Ui.Windows;
+using LunaGilTracker.Windows.Theme;
+
+namespace LunaGilTracker.Windows;
+
+/// <summary>
+/// Per-item history view: one watch entry's stored day values (newest first), its typical price,
+/// flag reasons and data age. It reads stored data only and never fetches anything.
+/// </summary>
+public sealed class HistoryWindow : Window
+{
+    private const int DefaultDays = 30;
+
+    private readonly IPriceQuery _query;
+    private readonly IItemNames _names;
+    private readonly IClock _clock;
+    private readonly IPluginLog _log;
+    private WatchEntry? _entry;
+    private int _days = DefaultDays;
+    private readonly PendingEdit<int> _pendingDays = new();
+    // The stored reads behind the window. Each read opens and decodes the item's history file, so they are made only when the
+    // window is shown, the item or day count changes, or this interval has passed (which also picks up a finished check).
+    private readonly RefreshGate<(WatchEntry Entry, int Days)> _gate = new(TimeSpan.FromSeconds(5));
+    private IReadOnlyList<SaleFlag> _flags = Array.Empty<SaleFlag>();
+    private LatestPrice? _latest;
+    private IReadOnlyList<DayValue> _dayRows = Array.Empty<DayValue>();
+    private bool _drawFailureLogged;
+    private readonly Func<ThemeSettings>? _getTheme;
+    private IDisposable? _style;
+
+    /// <summary>Creates the window, closed.</summary>
+    /// <param name="query">Read-only stored price questions.</param>
+    /// <param name="names">Item id to name.</param>
+    /// <param name="clock">The clock, used to word the data age.</param>
+    /// <param name="log">The plugin log.</param>
+    public HistoryWindow(IPriceQuery query, IItemNames names, IClock clock, IPluginLog log, Func<ThemeSettings>? getTheme = null)
+        : base("Luna Gil Tracker: history###LGTHistory")
+    {
+        _query = query;
+        _names = names;
+        _clock = clock;
+        _log = log;
+        _getTheme = getTheme;
+        Size = new System.Numerics.Vector2(620, 460);
+        SizeCondition = ImGuiCond.FirstUseEver;
+        SizeConstraints = new WindowSizeConstraints { MinimumSize = new System.Numerics.Vector2(420, 260), MaximumSize = new System.Numerics.Vector2(4000, 4000) };
+    }
+
+    /// <inheritdoc />
+    public override void PreDraw()
+    {
+        _style?.Dispose();
+        _style = LedgerStyle.Push(ThemeResolver.Resolve(_getTheme?.Invoke()));
+    }
+
+    /// <inheritdoc />
+    public override void PostDraw()
+    {
+        _style?.Dispose();
+        _style = null;
+    }
+
+    /// <summary>Opens the window for an entry.</summary>
+    /// <param name="entry">The entry whose history to show.</param>
+    public void Show(WatchEntry entry)
+    {
+        _entry = entry;
+        _gate.MarkDirty();
+        IsOpen = true;
+    }
+
+    /// <summary>Draws the window. Never throws; a failure is logged once.</summary>
+    public override void Draw()
+    {
+        try
+        {
+            DrawInner();
+        }
+        catch (Exception ex)
+        {
+            if (!_drawFailureLogged)
+            {
+                _drawFailureLogged = true;
+                _log.Error(ex, "[LGT] History window draw failed");
+            }
+        }
+    }
+
+    private void DrawInner()
+    {
+        var entry = _entry;
+        if (entry is null)
+        {
+            ImGui.TextUnformatted("No item selected.");
+            return;
+        }
+
+        ImGui.TextUnformatted(_names.NameOf(entry.ItemId) + "  (" + entry.Scope.Name + ")");
+        ImGui.SetNextItemWidth(120 * ImGuiHelpers.GlobalScale);
+        // Applied on Enter, Tab, click-away or the +/- buttons; Escape cancels (not on every keystroke).
+        var shown = _pendingDays.Read("##historyDays", _days);
+        var daysChanged = ImGui.InputInt("days shown##historyDays", ref shown);
+        if (_pendingDays.Update("##historyDays", _days, shown, daysChanged, ImGui.IsItemActive(), ImGui.IsItemDeactivatedAfterEdit(), ImGui.IsKeyPressed(ImGuiKey.Escape), out var committed))
+        {
+            _days = Math.Clamp(committed, 1, 3650);
+        }
+
+        Tip.Last(DialogTips.HistoryDaysShown);
+
+        if (_gate.ShouldRefresh((entry, _days), _clock.UtcNow))
+        {
+            ReadStored(entry);
+        }
+
+        DrawFlags(entry);
+        ImGui.Separator();
+        DrawTable(entry);
+    }
+
+    private void ReadStored(WatchEntry entry)
+    {
+        _flags = _query.GetFlags(entry.Scope, entry.ItemId);
+        _latest = _query.GetLatest(entry.Scope, entry.ItemId);
+        _dayRows = _query.GetDays(entry.Scope, entry.ItemId, _days)
+            .Where(d => entry.Quality == WatchQuality.Either
+                || (entry.Quality == WatchQuality.Hq) == (d.Quality == Quality.Hq))
+            .OrderByDescending(d => d.Day)
+            .ThenBy(d => d.Quality)
+            .ToList();
+    }
+
+    private void DrawFlags(WatchEntry entry)
+    {
+        var flags = _flags;
+        var latest = _latest;
+        var now = _clock.UtcNow;
+
+        foreach (var flag in flags)
+        {
+            var name = flag.Key.Quality == Quality.Hq ? "HQ" : "NQ";
+            var typical = flag.TypicalPrice is null
+                ? "typical -"
+                : "typical " + UiText.GilText(flag.TypicalPrice) + " (" + flag.TypicalDaysUsed.ToString(CultureInfo.InvariantCulture) + " days)";
+            ImGui.TextUnformatted(name + ": current " + UiText.GilText(flag.CurrentLowest) + ", " + typical
+                + ", data age " + UiText.AgeText(flag.DataAge));
+            Tip.Last(DialogTips.HistoryFlagLine);
+            foreach (var reason in flag.Reasons)
+            {
+                ImGui.TextUnformatted("    " + UiText.ReasonText(flag, reason));
+            }
+
+            foreach (var note in flag.Notes)
+            {
+                ImGui.TextDisabled("    " + UiText.NoteText(note));
+            }
+        }
+
+        if (flags.Count == 0)
+        {
+            ImGui.TextDisabled("No flag information yet.");
+        }
+
+        if (latest is not null)
+        {
+            ImGui.TextDisabled("Newest stored price captured " + UiText.AgoText(now - latest.CapturedAt));
+            Tip.Last(DialogTips.HistoryCaptured);
+        }
+    }
+
+    // The same as TableHeadersRow, drawn cell by cell so each header item can carry a tooltip.
+    private static void DrawHeaderRow()
+    {
+        var names = new[] { LedgerWindowText.HistoryDateHeader, "Quality", "Min", "Median", "Max", "Samples", "Kind" };
+        var tips = new[]
+        {
+            DialogTips.HistoryColDate, DialogTips.HistoryColQuality, DialogTips.HistoryColMin, DialogTips.HistoryColMedian,
+            DialogTips.HistoryColMax, DialogTips.HistoryColSamples, DialogTips.HistoryColKind,
+        };
+        ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
+        for (var i = 0; i < names.Length; i++)
+        {
+            ImGui.TableSetColumnIndex(i);
+            ImGui.TableHeader(names[i]);
+            Tip.Last(tips[i]);
+        }
+    }
+
+    private void DrawTable(WatchEntry entry)
+    {
+        var days = _dayRows;
+
+        if (days.Count == 0)
+        {
+            ImGui.TextDisabled("No stored days in this range.");
+            return;
+        }
+
+        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.ScrollY
+            | ImGuiTableFlags.Resizable;
+        if (!ImGui.BeginTable("lgt-history", 7, flags))
+        {
+            return;
+        }
+
+        try
+        {
+            ImGui.TableSetupColumn(LedgerWindowText.HistoryDateHeader);
+            ImGui.TableSetupColumn("Quality");
+            ImGui.TableSetupColumn("Min");
+            ImGui.TableSetupColumn("Median");
+            ImGui.TableSetupColumn("Max");
+            ImGui.TableSetupColumn("Samples");
+            ImGui.TableSetupColumn("Kind");
+            ImGui.TableSetupScrollFreeze(0, 1);
+            DrawHeaderRow();
+
+            foreach (var d in days)
+            {
+                ImGui.TableNextRow();
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(d.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(d.Quality == Quality.Hq ? "HQ" : "NQ");
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(UiText.GilText(d.Min));
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(UiText.GilText(d.Median));
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(UiText.GilText(d.Max));
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(d.SampleCount.ToString(CultureInfo.InvariantCulture));
+                ImGui.TableNextColumn();
+                ImGui.TextUnformatted(d.IsRollup ? "rollup" : "full");
+            }
+        }
+        finally
+        {
+            ImGui.EndTable();
+        }
+    }
+}
