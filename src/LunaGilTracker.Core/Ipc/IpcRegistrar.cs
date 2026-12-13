@@ -38,6 +38,9 @@ public sealed class IpcRegistrar : IDisposable
             IpcContract.GetFlagStateGate,
             () => _host.RegisterFunc<uint, string, string, string>(IpcContract.GetFlagStateGate, _api.GetFlagState));
         Try(IpcContract.GetWatchListGate, () => _host.RegisterFunc(IpcContract.GetWatchListGate, _api.GetWatchList));
+        Try(
+            IpcContract.AddToWatchListGate,
+            () => _host.RegisterFunc<uint, string, string>(IpcContract.AddToWatchListGate, _api.AddToWatchList));
     }
 
     /// <summary>Unregister every gate this registered; a second call does nothing.</summary>

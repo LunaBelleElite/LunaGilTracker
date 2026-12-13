@@ -39,6 +39,15 @@ public sealed class LunaGilTrackerIpc : IIpcHost, IDisposable
         });
 
     /// <inheritdoc />
+    public void RegisterFunc<T1, T2, TResult>(string name, Func<T1, T2, TResult> handler) =>
+        Register(name, () =>
+        {
+            var provider = _pluginInterface.GetIpcProvider<T1, T2, TResult>(name);
+            provider.RegisterFunc(handler);
+            return provider.UnregisterFunc;
+        });
+
+    /// <inheritdoc />
     public void RegisterFunc<T1, T2, T3, TResult>(string name, Func<T1, T2, T3, TResult> handler) =>
         Register(name, () =>
         {

@@ -6,7 +6,8 @@ public static class DiagnosticTips
     /// <summary>The "What went wrong?" note box.</summary>
     // OI-137 (2026-12-12): was "Optional. Say in your own words what went wrong; it is added to the report. Your character, retainer
     // and computer user names are replaced.", which promised more than the scrubber can know.
-    public const string NoteBox = "Optional. Say what went wrong. Names the plugin knows are replaced; check for any other names before you send it.";
+    // 2026-12-13: adds that undo is off, since the box now wraps (Core/Ui/NoteWrap).
+    public const string NoteBox = "Optional. Say what went wrong. Undo does not work here. Names the plugin knows are replaced; check for any others before you send it.";
 
     /// <summary>The "Create diagnostic report" button.</summary>
     public const string CreateReport = "Saves a text file on this computer with recent plugin log lines and ledger details. Nothing is sent anywhere; you can open and read it first.";

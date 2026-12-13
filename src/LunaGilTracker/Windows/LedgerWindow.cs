@@ -15,6 +15,7 @@ using LunaGilTracker.Core.Ledger.Review;
 using LunaGilTracker.Core.Ledger.Storage;
 using LunaGilTracker.Core.Ledger.Views;
 using LunaGilTracker.Core.Models;
+using LunaGilTracker.Core.Settings;
 using LunaGilTracker.Core.Theme;
 using LunaGilTracker.Core.Ui;
 using LunaGilTracker.Core.Ui.Tips;
@@ -533,13 +534,9 @@ public sealed class LedgerWindow : Window
         RetainerTips.ColRetainer, RetainerTips.ColGil, RetainerTips.ColListings, RetainerTips.ColLastSeen,
     };
 
-    // The Entries tab: #, Time, Type, What, Gil, the buttons, Venue, Status, then the columns the old Entries tab had and All entries lacked.
-    private static readonly string?[] AllHeaderTips =
-    {
-        LedgerTips.ColEntryNumber, LedgerTips.ColEntryTime, LedgerTips.ColAllType, LedgerTips.ColAllWhat, LedgerTips.ColEntryGil,
-        LedgerTips.ColActions, LedgerTips.ColEntryVenue, LedgerTips.ColAllStatus, LedgerTips.ColEntryQty, LedgerTips.ColEntryUnitPrice,
-        LedgerTips.ColEntryTax, LedgerTips.ColEntryMarket, LedgerTips.ColEntryNotes,
-    };
+    // The Entries tab's columns are the EntryColumn values, in order.
+    private static readonly EntryColumn[] EntryColumnOrder = Enum.GetValues<EntryColumn>();
+    private static readonly string?[] AllHeaderTips = EntryColumnOrder.Select(c => (string?)EntriesColumns.HeaderTip(c)).ToArray();
 
     private static readonly string?[] RewardHeaderTips =
     {
@@ -570,6 +567,17 @@ public sealed class LedgerWindow : Window
     private readonly PendingEdit<int> _pendingInts = new();
     private bool _newestFirst = true;
     private bool _showDeleted;
+    private readonly TrackerSettings? _settings;
+    private readonly Action? _saveSettings;
+    private HashSet<EntryColumn> _hiddenColumns;
+    private EntryColumn? _entrySort;
+    private bool _entrySortDescending;
+    // The saved choices are pushed into ImGui's own table state before it is read back.
+    private bool _pushColumns = true;
+    private bool _pushSort = true;
+    private IReadOnlyList<AllLine>? _sortedFrom;
+    private IReadOnlyList<AllLine> _sortedLines = Array.Empty<AllLine>();
+    private (EntryColumn? Column, bool Descending) _sortedBy;
     private Guid? _selectedEntry;
     private bool _dirty = true;
     private DateTimeOffset _lastRefresh = DateTimeOffset.MinValue;
@@ -602,6 +610,8 @@ public sealed class LedgerWindow : Window
     /// <param name="getRetainers">Reads the stored retainer snapshots for the Retainers tab, or null for none. Called once per rebuild, never per frame.</param>
     /// <param name="getReadings">Reads one character's stored gil readings for the audit line, or null for none (then no audit line is drawn). Called once per rebuild, never per frame.</param>
     /// <param name="forgetRetainer">Forgets a stored retainer of the logged-in character once the player has confirmed it, or null to offer no such menu.</param>
+    /// <param name="settings">Holds the Entries table's sort and hidden columns, or null to remember neither.</param>
+    /// <param name="saveSettings">Saves the settings after the sort or the columns change, or null.</param>
     public LedgerWindow(
         ILedgerStore store,
         Func<MarketLookup> market,
@@ -614,9 +624,16 @@ public sealed class LedgerWindow : Window
         Func<ThemeSettings>? getTheme = null,
         Func<IReadOnlyList<RetainerSnapshot>>? getRetainers = null,
         Func<CharacterKey, IReadOnlyList<GilSnapshot>>? getReadings = null,
-        Action<Guid>? forgetRetainer = null)
+        Action<Guid>? forgetRetainer = null,
+        TrackerSettings? settings = null,
+        Action? saveSettings = null)
         : base("Luna Gil Tracker: ledger###LGTLedger")
     {
+        _settings = settings;
+        _saveSettings = saveSettings;
+        _hiddenColumns = EntriesColumns.Hidden(settings?.EntriesHiddenColumns);
+        (_entrySort, _entrySortDescending) =
+            EntriesColumns.SavedSort(settings?.EntriesSortColumn, settings?.EntriesSortDescending ?? false, _hiddenColumns);
         _store = store;
         _characters = new TimedValue<IReadOnlyList<CharacterKey>>(TimeSpan.FromSeconds(CharacterListSeconds), () => _store.Characters());
         _marketFactory = market;
@@ -737,7 +754,12 @@ public sealed class LedgerWindow : Window
         ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
         for (var i = 0; i < tips.Length; i++)
         {
-            ImGui.TableSetColumnIndex(i);
+            // False for a hidden or scrolled-out column: its header would not be drawn, and its tip would land on the one before.
+            if (!ImGui.TableSetColumnIndex(i))
+            {
+                continue;
+            }
+
             ImGui.TableHeader(ImGui.TableGetColumnName(i));
             Tip.Last(tips[i]);
         }
@@ -1138,24 +1160,33 @@ public sealed class LedgerWindow : Window
             }
 
             var number = numbers.TryGetValue(e.Id, out var n) ? n : 0;
+            var marketText = MarketTextOf(e, scope, market, out var median);
+            var statusText = string.Join("; ", status);
+            var notes = LedgerWindowText.Notes(e);
+            var type = LedgerWindowText.Kind(e.Kind) + (e.Deleted ? " (deleted)" : string.Empty);
+            var venue = LedgerWindowText.Venue(e.Venue);
             return new AllLine(
                 r,
                 number > 0 ? EntryNumbers.Text(number) : "-",
                 number > 0 ? EntryNumbers.IdLine(number, e.Id) : "Entry id " + EntryNumbers.ShortId(e.Id),
                 LedgerWindowText.LocalTime(e.At),
-                LedgerWindowText.Kind(e.Kind) + (e.Deleted ? " (deleted)" : string.Empty),
+                type,
                 what,
                 e.Label is not null && LedgerWindowText.Basis(e.LabelBasis).Length > 0 ? "Label " + LedgerWindowText.Basis(e.LabelBasis) + "." : string.Empty,
                 LedgerWindowText.SignedGil(e.GilDelta),
-                LedgerWindowText.Venue(e.Venue),
-                string.Join("; ", status),
+                venue,
+                statusText,
                 e.Quantity.ToString(CultureInfo.InvariantCulture),
                 UiText.GilText(e.UnitPrice),
                 UiText.GilText(e.Tax),
-                MarketTextOf(e, scope, market),
-                LedgerWindowText.Notes(e),
+                marketText,
+                notes,
                 e.Id.ToString(),
-                (number > 0 ? EntryNumbers.Text(number) : "-") + "##row");
+                (number > 0 ? EntryNumbers.Text(number) : "-") + "##row",
+                // Sorting is by value: no number, "-", no gil, no venue and no units all count as no value.
+                new EntrySortKeys(
+                    number > 0 ? number : null, e.At, type, what == "-" ? null : what, e.GilDelta, e.Venue is null ? null : venue,
+                    statusText, e.Quantity > 0 ? e.Quantity : null, e.UnitPrice, e.Tax, median, notes));
         }).ToArray();
         return new AllList(lines, view);
     }
@@ -1189,11 +1220,13 @@ public sealed class LedgerWindow : Window
     }
 
     // The market median that day for a purchase or a sale; empty for every other kind.
-    private static string MarketTextOf(LedgerEntry e, MarketScope scope, MarketLookup lookup)
+    private static string MarketTextOf(LedgerEntry e, MarketScope scope, MarketLookup lookup, out long? median)
     {
+        median = null;
         if (e.Kind is LedgerKind.Purchase or LedgerKind.Sale && e.ItemId is { } id)
         {
             var figures = lookup.DayFor(scope, id, e.Quality ?? Quality.Nq, DateOnly.FromDateTime(e.At.UtcDateTime));
+            median = figures?.Median;
             return figures is null
                 ? LedgerWindowText.NoMarketData
                 : "median " + UiText.GilText(figures.Median);
@@ -1203,7 +1236,7 @@ public sealed class LedgerWindow : Window
     }
 
     private EntryRow RowOf(LedgerEntry e, MarketScope scope, MarketLookup lookup) =>
-        new(e, LedgerWindowText.ItemText(_names, e), MarketTextOf(e, scope, lookup), LedgerWindowText.Notes(e));
+        new(e, LedgerWindowText.ItemText(_names, e), MarketTextOf(e, scope, lookup, out _), LedgerWindowText.Notes(e));
 
     // Outer size of a vertically scrolling table: the height left in the tab, never less than the floor (in unscaled pixels). The share
     // below 1 leaves room for a second section under the table. Without ScrollY and a height the header cannot stay put.
@@ -1322,17 +1355,14 @@ public sealed class LedgerWindow : Window
         DrawActions(snap, e);
     }
 
-    // Returns true when the pointer is over one of the buttons, so a row tooltip is not shown on top of a button's own.
-    private bool DrawActions(Snapshot snap, LedgerEntry e)
+    private void DrawActions(Snapshot snap, LedgerEntry e)
     {
-        var hovered = false;
         if (ImGui.SmallButton("History"))
         {
             _editor.ShowHistory(snap.Character, e);
         }
 
         Tip.Last(LedgerTips.RowHistory);
-        hovered |= ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled);
 
         if (snap.ReadOnly)
         {
@@ -1350,7 +1380,6 @@ public sealed class LedgerWindow : Window
                 }
 
                 Tip.Last(LedgerTips.RowRestore);
-                hovered |= ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled);
             }
             else
             {
@@ -1360,7 +1389,6 @@ public sealed class LedgerWindow : Window
                 }
 
                 Tip.Last(LedgerTips.RowEdit);
-                hovered |= ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled);
 
                 ImGui.SameLine();
                 if (ImGui.SmallButton("Delete"))
@@ -1369,7 +1397,6 @@ public sealed class LedgerWindow : Window
                 }
 
                 Tip.Last(LedgerTips.RowDelete);
-                hovered |= ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled);
             }
         }
         finally
@@ -1379,8 +1406,6 @@ public sealed class LedgerWindow : Window
                 ImGui.EndDisabled();
             }
         }
-
-        return hovered;
     }
 
     // The right-click menu of a row, attached to the row's selectable. It makes the same editor calls as the buttons and is disabled the
@@ -1406,7 +1431,7 @@ public sealed class LedgerWindow : Window
             }
             else
             {
-                if (ImGui.MenuItem("Edit", string.Empty, false, editable))
+                if (ImGui.MenuItem("Edit transaction", string.Empty, false, editable))
                 {
                     _editor.ShowEdit(snap.Character, e);
                 }
@@ -1949,33 +1974,42 @@ public sealed class LedgerWindow : Window
             ImGui.TextDisabled(capNote);
         }
 
+        DrawColumnsButton();
+
+        // Sortable and SortTristate: click a header to sort, again to reverse, a third time for the normal order. Hideable adds the
+        // column checkboxes to ImGui's own right-click header menu, which SyncEntriesTable keeps in step with the Columns popup.
         const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
-        if (!ImGui.BeginTable("lgt-ledger-all", 13, flags, TableSize(80f)))
+            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY
+            | ImGuiTableFlags.Sortable | ImGuiTableFlags.SortTristate | ImGuiTableFlags.Hideable;
+        // 2026-12-13: a new id, so widths saved for the old 13-column layout are not applied to the wrong columns.
+        if (!ImGui.BeginTable("lgt-ledger-entries", EntryColumnOrder.Length, flags, TableSize(80f)))
         {
             return;
         }
 
         try
         {
-            ImGui.TableSetupColumn("#");
-            ImGui.TableSetupColumn("Time");
-            ImGui.TableSetupColumn("Type");
-            // A bounded default width, still resizable; longer text is clipped and shown in full in the row tooltip.
-            ImGui.TableSetupColumn("What", ImGuiTableColumnFlags.WidthFixed, WhatColumnWidth * ImGuiHelpers.GlobalScale);
-            ImGui.TableSetupColumn("Gil");
-            ImGui.TableSetupColumn("##actions");
-            ImGui.TableSetupColumn("Venue");
-            ImGui.TableSetupColumn("Status");
-            ImGui.TableSetupColumn("Qty");
-            ImGui.TableSetupColumn("Unit price");
-            ImGui.TableSetupColumn("Tax");
-            ImGui.TableSetupColumn("Market that day");
-            ImGui.TableSetupColumn("Notes");
+            foreach (var column in EntryColumnOrder)
+            {
+                var label = EntriesColumns.Label(column);
+                if (column == EntryColumn.What)
+                {
+                    // A bounded default width, still resizable; longer text is clipped and shown in full in the row tooltip.
+                    ImGui.TableSetupColumn(label, ImGuiTableColumnFlags.WidthFixed, WhatColumnWidth * ImGuiHelpers.GlobalScale);
+                }
+                else
+                {
+                    // The number carries the row selection, so it cannot be hidden.
+                    ImGui.TableSetupColumn(label, column == EntryColumn.Number ? ImGuiTableColumnFlags.NoHide : ImGuiTableColumnFlags.None);
+                }
+            }
+
             ImGui.TableSetupScrollFreeze(2, 1);
             DrawHeaders(AllHeaderTips);
+            SyncEntriesTable();
 
-            foreach (var line in all.Lines.Take(MaxRows))
+            // Sorted before the cap, so the rows listed are the first of the whole range in the chosen order.
+            foreach (var line in SortedEntries(all.Lines).Take(MaxRows))
             {
                 // Keyed by the entry's own id, like every row list here, so a refresh cannot move a click to another entry.
                 ImGui.PushID(line.PushKey);
@@ -1995,15 +2029,153 @@ public sealed class LedgerWindow : Window
         }
     }
 
+    private void DrawColumnsButton()
+    {
+        if (ImGui.Button("Columns"))
+        {
+            ImGui.OpenPopup("##entryColumns");
+        }
+
+        Tip.Last(LedgerTips.ColumnsButton);
+        if (!ImGui.BeginPopup("##entryColumns"))
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (var column in EntriesColumns.Hideable)
+            {
+                var shown = !_hiddenColumns.Contains(column);
+                if (ImGui.Checkbox(EntriesColumns.Label(column), ref shown))
+                {
+                    var hidden = new HashSet<EntryColumn>(_hiddenColumns);
+                    _ = shown ? hidden.Remove(column) : hidden.Add(column);
+                    ChooseColumns(hidden);
+                }
+
+                Tip.Last(EntriesColumns.Tip(column));
+            }
+
+            if (ImGui.Button("Show all"))
+            {
+                ChooseColumns(new HashSet<EntryColumn>());
+            }
+
+            Tip.Last(LedgerTips.ColumnsShowAll);
+        }
+        finally
+        {
+            ImGui.EndPopup();
+        }
+    }
+
+    // A choice made in the Columns popup. Hiding the sorted column ends the sort (ImGui does the same), so no hidden column orders the rows.
+    private void ChooseColumns(HashSet<EntryColumn> hidden)
+    {
+        _hiddenColumns = hidden;
+        _pushColumns = true;
+        if (_entrySort is { } sorted && hidden.Contains(sorted))
+        {
+            (_entrySort, _entrySortDescending) = (null, false);
+        }
+
+        SaveEntriesTable();
+    }
+
+    // Called inside the table, after its header row. A choice of ours is pushed to ImGui and read back from the next frame on;
+    // otherwise whatever ImGui holds (a header click, or its right-click column menu) is taken as the choice and saved.
+    private void SyncEntriesTable()
+    {
+        if (_pushColumns)
+        {
+            foreach (var column in EntryColumnOrder)
+            {
+                ImGui.TableSetColumnEnabled((int)column, !_hiddenColumns.Contains(column));
+            }
+
+            _pushColumns = false;
+            return;
+        }
+
+        if (_pushSort)
+        {
+            // Only once: ImGui keeps its own copy of the sort, which may be older than the saved one.
+            var direction = _entrySort is null ? ImGuiSortDirection.None
+                : _entrySortDescending ? ImGuiSortDirection.Descending : ImGuiSortDirection.Ascending;
+            ImGuiP.TableSetColumnSortDirection((int)(_entrySort ?? EntryColumn.Number), direction, false);
+            _pushSort = false;
+        }
+
+        var changed = false;
+        var hidden = EntryColumnOrder
+            .Where(c => (ImGui.TableGetColumnFlags((int)c) & ImGuiTableColumnFlags.IsEnabled) == 0)
+            .ToHashSet();
+        if (!hidden.SetEquals(_hiddenColumns))
+        {
+            _hiddenColumns = hidden;
+            changed = true;
+        }
+
+        var specs = ImGui.TableGetSortSpecs();
+        if (!specs.IsNull && specs.SpecsDirty)
+        {
+            specs.SpecsDirty = false;
+            (EntryColumn? Column, bool Descending) sort = (null, false);
+            if (specs.SpecsCount > 0)
+            {
+                var first = specs.Specs;
+                sort = ((EntryColumn)first.ColumnIndex, first.SortDirection == ImGuiSortDirection.Descending);
+            }
+
+            if (sort != (_entrySort, _entrySortDescending))
+            {
+                (_entrySort, _entrySortDescending) = sort;
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            SaveEntriesTable();
+        }
+    }
+
+    private void SaveEntriesTable()
+    {
+        if (_settings is null)
+        {
+            return;
+        }
+
+        _settings.EntriesHiddenColumns = EntriesColumns.Names(_hiddenColumns);
+        _settings.EntriesSortColumn = _entrySort?.ToString() ?? string.Empty;
+        _settings.EntriesSortDescending = _entrySortDescending;
+        _saveSettings?.Invoke();
+    }
+
+    // Re-sorted only when a rebuild brought new rows or the sort changed, never every frame.
+    private IReadOnlyList<AllLine> SortedEntries(IReadOnlyList<AllLine> lines)
+    {
+        if (!ReferenceEquals(lines, _sortedFrom) || _sortedBy != (_entrySort, _entrySortDescending))
+        {
+            _sortedFrom = lines;
+            _sortedBy = (_entrySort, _entrySortDescending);
+            _sortedLines = EntriesSort.Sort(lines, l => l.Keys, _entrySort, _entrySortDescending);
+        }
+
+        return _sortedLines;
+    }
+
     private void DrawEntryLine(Snapshot snap, AllLine line)
     {
         var e = line.Row.Entry;
         ImGui.TableNextRow();
         ImGui.TableNextColumn();
 
-        // The full-width selectable draws the number; the buttons drawn over it later still take their own clicks.
+        // The full-width selectable draws the number and takes the row's hover and clicks, whichever columns are shown.
         var selected = _selectedEntry == e.Id;
-        if (ImGui.Selectable(line.RowLabel, selected, ImGuiSelectableFlags.SpanAllColumns | ImGuiSelectableFlags.AllowItemOverlap))
+        if (ImGui.Selectable(line.RowLabel, selected, ImGuiSelectableFlags.SpanAllColumns))
         {
             _selectedEntry = selected ? null : e.Id;
         }
@@ -2020,14 +2192,13 @@ public sealed class LedgerWindow : Window
         ImGui.TextUnformatted(line.Time);
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(line.Type);
-        ImGui.TableNextColumn();
+        // False for a hidden column, where nothing is drawn and a hover test would answer for the cell before it.
+        var whatShown = ImGui.TableNextColumn();
         var clipped = ImGui.CalcTextSize(line.What).X > ImGui.GetContentRegionAvail().X;
         ImGui.TextUnformatted(line.What);
-        var whatHovered = ImGui.IsItemHovered();
+        var whatHovered = whatShown && ImGui.IsItemHovered();
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(line.Gil);
-        ImGui.TableNextColumn();
-        var buttonsHovered = DrawActions(snap, e);
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(line.Venue);
         ImGui.TableNextColumn();
@@ -2046,15 +2217,15 @@ public sealed class LedgerWindow : Window
         ImGui.TextUnformatted(line.UnitPrice);
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(line.Tax);
-        ImGui.TableNextColumn();
+        var marketShown = ImGui.TableNextColumn();
         ImGui.TextUnformatted(line.Market);
-        var marketHovered = line.Market.Length > 0 && ImGui.IsItemHovered();
+        var marketHovered = marketShown && line.Market.Length > 0 && ImGui.IsItemHovered();
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(line.Notes);
 
         // One tooltip per row: the clipped What text in full, the label basis and the market note when those cells are hovered, then the
-        // entry's number and short id with a hint about the menu. It never covers a button's own tooltip.
-        if (rowHovered && !buttonsHovered)
+        // entry's number and short id with a hint about the menu, the only way to edit, delete or restore from this table.
+        if (rowHovered)
         {
             var parts = new List<string>();
             if (whatHovered && clipped)
@@ -2352,7 +2523,8 @@ public sealed class LedgerWindow : Window
 
     private sealed record AllLine(
         AllEntriesRow Row, string Number, string IdLine, string Time, string Type, string What, string LabelNote, string Gil, string Venue,
-        string Status, string Qty, string UnitPrice, string Tax, string Market, string Notes, string PushKey, string RowLabel);
+        string Status, string Qty, string UnitPrice, string Tax, string Market, string Notes, string PushKey, string RowLabel,
+        EntrySortKeys Keys);
 
     private sealed record AllList(IReadOnlyList<AllLine> Lines, AllEntriesView Totals);
 

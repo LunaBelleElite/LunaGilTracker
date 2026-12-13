@@ -77,6 +77,7 @@ public sealed class GilCauseLabeler
         }
 
         _messages.Add(cause);
+        Version++;
         return true;
     }
 
@@ -160,11 +161,37 @@ public sealed class GilCauseLabeler
             : null;
     }
 
+    /// <summary>
+    /// Whether a held message would label a change of exactly this amount at this time (late gil, 2026-12-13): labelling from
+    /// messages is on, and a held message of the same sign and exactly that amount lies within the explain window. Reads only.
+    /// </summary>
+    /// <param name="signedAmount">The signed amount of the change.</param>
+    /// <param name="at">When the change was seen.</param>
+    /// <returns>True when such a message is held.</returns>
+    public bool NamesExactly(long signedAmount, DateTimeOffset at)
+    {
+        var settings = _settings();
+        var sign = Math.Sign(signedAmount);
+        var amount = Saturating.Abs(signedAmount);
+        return settings.LabelFromGameMessages && sign != 0 && _messages.Any(m =>
+            m.Row.Sign == sign && m.Amount == amount && Math.Abs((m.At - at).Ticks) <= settings.ExplainWindow.Ticks);
+    }
+
+    /// <summary>
+    /// Counts every change to the held messages (late gil, 2026-12-13): a late settlement that found nothing for a gil change
+    /// searches it again only once this, or anything else it asked, has moved on. Only ever grows.
+    /// </summary>
+    public long Version { get; private set; }
+
     /// <summary>Forgets messages and context that ended before a time (a flag still raised is kept).</summary>
     /// <param name="keepFrom">Anything entirely before this is dropped.</param>
     public void Prune(DateTimeOffset keepFrom)
     {
-        _messages.RemoveAll(m => m.At < keepFrom);
+        if (_messages.RemoveAll(m => m.At < keepFrom) > 0)
+        {
+            Version++;
+        }
+
         foreach (var list in _spans.Values)
         {
             list.RemoveAll(s => s.End is { } end && end < keepFrom);
@@ -175,6 +202,7 @@ public sealed class GilCauseLabeler
     public void Reset()
     {
         _messages.Clear();
+        Version++;
         foreach (var list in _spans.Values)
         {
             list.Clear();
@@ -218,6 +246,7 @@ public sealed class GilCauseLabeler
     private GilLabelDecision Consume(MappedGilCause message, PendingGilChange delta, bool mismatch)
     {
         _messages.Remove(message);
+        Version++;
 
         var label = LabelOf(message.Row.Cause, () => ActiveWithin(GilContext.BetweenAreas, delta.At, _settings().ExplainWindow));
         return new GilLabelDecision(

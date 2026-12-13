@@ -141,7 +141,17 @@ public sealed class WatchListService
 
         var entry = new WatchEntry(itemId, quality, scope, Positive(targetPrice), null, _clock.UtcNow, note);
         _entries.Add(entry);
-        Save();
+        try
+        {
+            Save();
+        }
+        catch
+        {
+            // Not saved means not added: otherwise the next try would be told it is already there.
+            _entries.Remove(entry);
+            throw;
+        }
+
         return Done(entry);
     }
 

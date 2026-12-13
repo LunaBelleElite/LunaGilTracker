@@ -16,7 +16,7 @@ public static class LedgerTips
     public const string VenueFilter = "Only show entries from one place, such as the market board or a retainer. All venues shows everything.";
 
     /// <summary>The newest-first checkbox.</summary>
-    public const string NewestFirst = "Puts the newest entries at the top. Turn it off to put the oldest first.";
+    public const string NewestFirst = "Puts the newest entries at the top; off puts the oldest first. On the Entries tab, a sort by column heading takes over.";
 
     /// <summary>The show-deleted checkbox.</summary>
     public const string ShowDeleted = "Also lists deleted entries on the Entries tab, marked as deleted, so you can restore them.";
@@ -89,16 +89,25 @@ public static class LedgerTips
     public const string RowRestore = "Brings this deleted entry back into the ledger.";
 
     /// <summary>The hint added to an Entries row's tooltip, after the entry's number and short id.</summary>
-    public const string RowMenuHint = "Click to select the row. Right-click for Edit, Delete or Restore, History and Copy ID.";
+    public const string RowMenuHint = "Click to select the row. Right-click it for Edit transaction, Delete or Restore, History and Copy ID.";
 
     /// <summary>Copy ID in an Entries row's right-click menu.</summary>
     public const string RowCopyId = "Copies this entry's full id to the clipboard, for example to quote it in a report. The row tooltip and the history window show only its first 8 characters.";
 
-    /// <summary>The unnamed buttons column of the Entries and Rewards tables (added 2026-12-12, v0.6.1 tooltip pass).</summary>
+    /// <summary>The unnamed buttons column of the Other gil and Rewards tables (added 2026-12-12, v0.6.1 tooltip pass).</summary>
     public const string ColActions = "The buttons for each entry: History, Edit and Delete, or Restore for a deleted entry.";
 
     /// <summary>The # column of the Entries tab.</summary>
-    public const string ColEntryNumber = "The entry's number, counted from the first entry recorded. It stays the same when edited, deleted or restored, and a new entry gets a higher number.";
+    public const string ColEntryNumber = "The entry's number, counted from the first entry recorded. It stays the same when edited, deleted or restored; a new entry gets a higher number.";
+
+    /// <summary>Added to the end of each Entries column heading tip.</summary>
+    public const string HeaderSortHint = "Click to sort.";
+
+    /// <summary>The Columns button above the Entries table.</summary>
+    public const string ColumnsButton = "Choose which columns this table shows. # always stays. Right-clicking a column heading offers the same choice.";
+
+    /// <summary>The Show all button in the Columns popup.</summary>
+    public const string ColumnsShowAll = "Shows every column again.";
 
     /// <summary>The heading above the per-product table.</summary>
     public const string PerProductHeading = "How much each product cost to make, from crafts that made only that one product.";
@@ -115,7 +124,7 @@ public static class LedgerTips
     public const string ColEntryInferred = "A mark here means the plugin worked this entry out indirectly instead of seeing the game confirm it.";
 
     /// <summary>Entries column: What.</summary>
-    public const string ColEntryWhat = "What kind of entry it is, such as bought, sold, crafted or a gil change. Deleted entries say so.";
+    public const string ColEntryWhat = "The type of entry, such as bought, sold, crafted or a gil change. Deleted entries say so.";
 
     /// <summary>Entries column: Item.</summary>
     public const string ColEntryItem = "The item involved, marked HQ when it is high quality. Entries with several items list them all.";
@@ -286,13 +295,13 @@ public static class LedgerTips
     // ----- All entries tab -----
 
     /// <summary>All entries column: Type.</summary>
-    public const string ColAllType = "What kind of entry it is: bought, sold, crafted, a gil change, a transfer to or from a retainer, a manual entry or an adjustment.";
+    public const string ColAllType = "The type of entry: bought, sold, crafted, a gil change, a transfer to or from a retainer, a manual entry or an adjustment.";
 
     /// <summary>All entries column: What.</summary>
     public const string ColAllWhat = "The item involved, or the label a gil change was given. An adjustment says it is gil the plugin could not explain.";
 
     /// <summary>All entries column: Status.</summary>
-    public const string ColAllStatus = "Who made the entry, if not captured automatically; whether it was worked out indirectly; and whether it needs a look, by the review list's rules.";
+    public const string ColAllStatus = "Who made the entry, if not captured automatically; whether it was worked out indirectly; and whether it needs a look, by review list rules.";
 
     /// <summary>All entries totals: entry count.</summary>
     public const string AllTotalsCount = "How many entries are counted, adjustments and transfers included. A deleted entry is listed only with Show deleted on, and is never counted.";

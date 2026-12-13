@@ -5,14 +5,15 @@ using Dalamud.Plugin.Services;
 using LunaGilTracker.Core.Abstractions;
 using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Ledger.Abstractions;
+using LunaGilTracker.Core.Ledger.Inference;
 using LunaGilTracker.Core.Ledger.Model;
 
 namespace LunaGilTracker.Adapters;
 
 /// <summary>
 /// Reads the player's gil and the context condition flags and reports them to the ledger sink: a baseline on login,
-/// a reading on every currency change and territory change, and at logout a last reading and a logout notice. No decisions
-/// are made here.
+/// a reading on every currency change and territory change, a poll on the framework tick for changes no event announces,
+/// and at logout a last reading and a logout notice. Which readings are passed on is decided by <see cref="GilReadingGate"/>.
 /// </summary>
 public sealed class GilWatcher : IDisposable
 {
@@ -30,6 +31,7 @@ public sealed class GilWatcher : IDisposable
     private readonly IClock _clock;
     private readonly IPluginLog _log;
     private readonly Dictionary<GilContext, bool> _lastContext = new();
+    private readonly GilReadingGate _gate = new();
     private bool _needBaseline = true;
     private int _logged;
     private bool _disposed;
@@ -39,7 +41,7 @@ public sealed class GilWatcher : IDisposable
     /// <param name="playerState">The player state, read only while loaded.</param>
     /// <param name="inventory">The game inventory service.</param>
     /// <param name="condition">The condition flags service.</param>
-    /// <param name="framework">The framework, used to find the first tick with a loaded player.</param>
+    /// <param name="framework">The framework, used to find the first tick with a loaded player and to poll gil.</param>
     /// <param name="sink">Where observations go.</param>
     /// <param name="clock">The time source for event stamps.</param>
     /// <param name="log">The plugin log.</param>
@@ -90,6 +92,7 @@ public sealed class GilWatcher : IDisposable
     {
         // The player is usually not loaded yet at this moment, so the baseline waits for the first loaded tick.
         _needBaseline = true;
+        _gate.Stop();
     }
 
     private void OnLogout(int type, int code)
@@ -106,6 +109,7 @@ public sealed class GilWatcher : IDisposable
 
             _needBaseline = false;
             _lastContext.Clear();
+            _gate.Stop();
             _sink.CharacterLoggedOut(at);
         }
         catch (Exception ex)
@@ -135,6 +139,12 @@ public sealed class GilWatcher : IDisposable
     {
         if (!_needBaseline)
         {
+            // Gil can change with no inventory event (seen after market purchases), so it is also polled.
+            if (_gate.PollDue(_clock.UtcNow))
+            {
+                Observe("poll", polled: true);
+            }
+
             return;
         }
 
@@ -152,9 +162,15 @@ public sealed class GilWatcher : IDisposable
                 return;
             }
 
-            _needBaseline = false;
             var at = _clock.UtcNow;
-            _sink.CharacterLoggedIn(new CharacterKey(name, world), ReadGil(), at);
+            var gil = ReadGil();
+            if (!_gate.TryBegin(_playerState.ContentId, gil, at, Zoning))
+            {
+                return;
+            }
+
+            _needBaseline = false;
+            _sink.CharacterLoggedIn(new CharacterKey(name, world), gil, at);
             foreach (var context in AllContexts)
             {
                 SendContext(context, at, force: true);
@@ -166,7 +182,7 @@ public sealed class GilWatcher : IDisposable
         }
     }
 
-    private void OnTerritoryChanged(uint territory) => Observe("territory");
+    private void OnTerritoryChanged(uint territory) => Observe("territory", polled: false);
 
     private void OnInventoryChanged(IReadOnlyCollection<InventoryEventArgs> events)
     {
@@ -183,10 +199,10 @@ public sealed class GilWatcher : IDisposable
             return;
         }
 
-        Observe("inventory");
+        Observe("inventory", polled: false);
     }
 
-    private void Observe(string what)
+    private void Observe(string what, bool polled)
     {
         try
         {
@@ -195,10 +211,11 @@ public sealed class GilWatcher : IDisposable
                 return;
             }
 
-            var gil = ReadGil();
-            if (gil is not null)
+            var loaded = _playerState.IsLoaded;
+            var report = _gate.Read(loaded ? _playerState.ContentId : 0, loaded ? ReadGil() : null, _clock.UtcNow, Zoning, polled);
+            if (report is not null)
             {
-                _sink.GilObserved(gil.Value, _clock.UtcNow);
+                _sink.GilObserved(report.Gil, report.At);
             }
         }
         catch (Exception ex)
@@ -232,11 +249,13 @@ public sealed class GilWatcher : IDisposable
     }
 
     // BetweenAreas is true when either BetweenAreas or BetweenAreas51 is up (which one the game uses is unverified).
+    private bool Zoning => _condition[ConditionFlag.BetweenAreas] || _condition[ConditionFlag.BetweenAreas51];
+
     private void SendContext(GilContext context, DateTimeOffset at, bool force)
     {
         var value = context switch
         {
-            GilContext.BetweenAreas => _condition[ConditionFlag.BetweenAreas] || _condition[ConditionFlag.BetweenAreas51],
+            GilContext.BetweenAreas => Zoning,
             GilContext.ChocoboTaxi => _condition[ConditionFlag.UsingChocoboTaxi],
             GilContext.MeldingMateria => _condition[ConditionFlag.MeldingMateria],
             GilContext.HousingFunctions => _condition[ConditionFlag.UsingHousingFunctions],

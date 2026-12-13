@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.0.0 - 2026-12-13
+
+- New: Luna Profit Board can add items to your watch list from its right-click menu. They are watched on your home world, NQ and HQ, with no target price, and ones you already watch there are left alone.
+- The menu entry needs Profit Board 1.1.0.0 or newer.
+- New: in the ledger's Entries tab, click a column heading to sort. A third click puts the normal order back.
+- New: a Columns button there lets you pick which columns you see. Your choice and your sort are remembered.
+- Changed: the History, Edit and Delete buttons are gone from the Entries tab. Right-click an entry instead, and pick Edit transaction to change it.
+- Changed: you can't change an entry's time any more. You still set it when you add one. For another time, delete the entry and add it again.
+- Changed: "Kind" now reads "Type".
+- Fixed: if the game is slow to report the gil for a market purchase or a shop sale or purchase, that gil should no longer be counted a second time. The entry is matched to it when it arrives, if the amounts add up exactly, it takes no more than two minutes, it's the same login and you haven't edited the entry. Entries already counted twice stay as they are.
+- Changed: your gil is now also checked about once a second while you're logged in, so a change should be noticed within about a second.
+- Fixed: the note box for the diagnostic report now wraps long lines and follows your cursor. Undo (Ctrl+Z) doesn't work in that box.
+- The three changes above haven't been tried in the game yet.
+
 ## 1.2.1.0 - 2026-12-12
 
 - New: right-click a retainer on the Retainers tab to forget one you no longer have. It asks first. Earlier points on the gil graph can drop when you do.

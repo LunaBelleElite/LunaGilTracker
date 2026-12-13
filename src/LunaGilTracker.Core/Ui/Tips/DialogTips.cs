@@ -70,11 +70,14 @@ public static class DialogTips
 
     // ---- Ledger entry editor ----
 
-    /// <summary>The "what happened" combo when adding.</summary>
+    /// <summary>The "Type" combo when adding.</summary>
     public const string EditorKind = "What sort of entry this is. Bought and Sold are for items, Gil change is gil with no item, and Manual is any other gil movement.";
 
-    /// <summary>The kind line when editing.</summary>
-    public const string EditorKindFixed = "The kind is fixed once an entry exists. To change it, delete the entry and add a new one.";
+    /// <summary>The type line when editing.</summary>
+    public const string EditorKindFixed = "The type is fixed once an entry exists. To change it, delete the entry and add a new one.";
+
+    /// <summary>The time line when editing.</summary>
+    public const string EditorTimeFixed = "The time is fixed once an entry exists. For another time, delete the entry and add a new one.";
 
     /// <summary>The time box.</summary>
     public const string EditorTime = "When it happened, in your computer's local time, as year-month-day hour:minute. Seconds are optional.";

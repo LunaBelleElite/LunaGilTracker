@@ -9,6 +9,14 @@ public interface IIpcHost
     /// <param name="handler">The handler.</param>
     void RegisterFunc<TResult>(string name, Func<TResult> handler);
 
+    /// <summary>Register a gate with two arguments.</summary>
+    /// <typeparam name="T1">First argument.</typeparam>
+    /// <typeparam name="T2">Second argument.</typeparam>
+    /// <typeparam name="TResult">The result type.</typeparam>
+    /// <param name="name">The gate name.</param>
+    /// <param name="handler">The handler.</param>
+    void RegisterFunc<T1, T2, TResult>(string name, Func<T1, T2, TResult> handler);
+
     /// <summary>Register a gate with three arguments.</summary>
     /// <typeparam name="T1">First argument.</typeparam>
     /// <typeparam name="T2">Second argument.</typeparam>

@@ -52,7 +52,6 @@ public sealed class LedgerEntryEditor : Window
     private LedgerKind _kind;
     private int _kindIndex;
     private string _when = string.Empty;
-    private string _whenOriginal = string.Empty;
     private string _itemSearch = string.Empty;
     private string _lastSearch = string.Empty;
     private IReadOnlyList<(uint Id, string Name)> _matches = Array.Empty<(uint Id, string Name)>();
@@ -125,7 +124,6 @@ public sealed class LedgerEntryEditor : Window
         _kindIndex = 0;
         _kind = AddKinds[0];
         _when = LocalText(_clock.UtcNow);
-        _whenOriginal = string.Empty;
         _quantity = 1;
         BuildLabelOptions(null);
     }
@@ -138,8 +136,6 @@ public sealed class LedgerEntryEditor : Window
         Begin(Mode.Edit, character, entry);
         _formRevision = entry.Revision;
         _kind = entry.Kind;
-        _when = LocalText(entry.At);
-        _whenOriginal = _when;
         _itemId = entry.ItemId;
         _quality = entry.Quality == Quality.Hq ? 1 : 0;
         _quantity = entry.Quantity;
@@ -297,7 +293,7 @@ public sealed class LedgerEntryEditor : Window
         {
             var labels = AddKinds.Select(k => LedgerWindowText.Kind(k)).ToArray();
             ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);
-            var kindOpen = ImGui.BeginCombo("What happened", labels[_kindIndex]);
+            var kindOpen = ImGui.BeginCombo("Type", labels[_kindIndex]);
             Tip.Last(DialogTips.EditorKind);
             if (kindOpen)
             {
@@ -322,16 +318,25 @@ public sealed class LedgerEntryEditor : Window
         }
         else
         {
-            ImGui.TextUnformatted("Kind: " + LedgerWindowText.Kind(_kind) + " (the kind cannot be changed)");
+            ImGui.TextUnformatted("Type: " + LedgerWindowText.Kind(_kind) + " (the type cannot be changed)");
             Tip.Last(DialogTips.EditorKindFixed);
         }
 
-        ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);
-        ImGui.InputText("Time (your local time)", ref _when, 32);
-        Tip.Last(DialogTips.EditorTime);
-        if (!TryParseWhen(out _))
+        // Only a new entry has a time to choose; an existing entry's time is shown and kept as stored.
+        if (_mode == Mode.Edit && _entry is not null)
         {
-            ImGui.TextColored(WarnColor, "Time must look like 2026-12-11 18:30 or 2026-12-11 18:30:15.");
+            ImGui.TextUnformatted("Time (your local time): " + LocalText(_entry.At) + " (the time cannot be changed)");
+            Tip.Last(DialogTips.EditorTimeFixed);
+        }
+        else
+        {
+            ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);
+            ImGui.InputText("Time (your local time)", ref _when, 32);
+            Tip.Last(DialogTips.EditorTime);
+            if (!TryParseWhen(out _))
+            {
+                ImGui.TextColored(WarnColor, "Time must look like 2026-12-11 18:30 or 2026-12-11 18:30:15.");
+            }
         }
 
         // v0.5.1 (OI-92): a Transfer only moves gil, so it offers no item, price or tax box and its venue is not drawn.
@@ -582,7 +587,7 @@ public sealed class LedgerEntryEditor : Window
     private bool TryParseWhen(out DateTimeOffset utc)
     {
         utc = default;
-        if (_mode == Mode.Edit && _entry is not null && _when == _whenOriginal)
+        if (_mode == Mode.Edit && _entry is not null)
         {
             utc = _entry.At;
             return true;

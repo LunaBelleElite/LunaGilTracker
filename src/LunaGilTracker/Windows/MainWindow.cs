@@ -433,6 +433,9 @@ public sealed class MainWindow : Window, IDisposable
     /// </summary>
     public void RunCheck() => StartCheck();
 
+    /// <summary>Rebuilds the rows on the next draw, after something outside this window changed the watch list.</summary>
+    public void WatchListChanged() => _dirty = true;
+
     private void StartCheck() => BeginCheck(_watch.Entries.ToList());
 
     // Plans the check (no request is sent), then asks the over-ceiling confirmation when the total is

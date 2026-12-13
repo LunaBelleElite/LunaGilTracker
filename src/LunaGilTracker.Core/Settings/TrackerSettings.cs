@@ -70,6 +70,15 @@ public sealed class TrackerSettings
     /// <summary>UI state: whether the last sort was descending.</summary>
     public bool SortDescending { get; set; }
 
+    /// <summary>UI state: the ledger's Entries table column last sorted by; empty means the normal order.</summary>
+    public string EntriesSortColumn { get; set; } = string.Empty;
+
+    /// <summary>UI state: whether that sort was descending.</summary>
+    public bool EntriesSortDescending { get; set; }
+
+    /// <summary>UI state: the names of the Entries table columns that are hidden. Names that match no column are ignored.</summary>
+    public List<string> EntriesHiddenColumns { get; set; } = new();
+
     /// <summary>Whether every watch entry also tracks every world the character can reach (an entry's own choice wins).</summary>
     public bool TrackAcrossWorlds { get; set; }
 

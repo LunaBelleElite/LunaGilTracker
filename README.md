@@ -77,7 +77,7 @@ Data provided by Universalis.
 Price requests go to [universalis.app](https://universalis.app). They carry item
 ids and world or data center names, how far back to look, and the plugin's name and
 version. Your character's name is never sent. Other plugins on your computer can
-read your watch list and stored prices.
+read your watch list and stored prices, and can add items to your watch list.
 
 Players upload that data, so a listing can be gone by the time you get there.
 

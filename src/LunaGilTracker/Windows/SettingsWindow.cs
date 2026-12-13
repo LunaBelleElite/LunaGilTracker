@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
@@ -741,6 +742,124 @@ public sealed class SettingsWindow : Window
         }
     }
 
+    // Note box: start.
+    // ImGui's text box has no word wrap, so NoteWrap adds line breaks to the text in the box and _reportNote is that text
+    // without them. While the box is active only its edit callback changes the text. Undo is off: ImGui's undo would not
+    // know about the added breaks and could garble the note.
+    private readonly byte[] _noteBytes = new byte[32 * 1024];
+    private string _noteShown = string.Empty;
+    private float _noteWidth;
+    private float _noteWrappedWidth;
+    private bool _noteActive;
+    private bool _noteFailureLogged;
+
+    private void DrawNoteBox()
+    {
+        var style = ImGui.GetStyle();
+
+        // The room inside the box, less the scrollbar and one space, so a space typed at the end of a line stays in view.
+        _noteWidth = ImGui.GetContentRegionAvail().X - 1 - (2 * style.FramePadding.X) - style.ScrollbarSize - ImGui.CalcTextSize(" ").X;
+        if (!_noteActive && _noteWidth != _noteWrappedWidth)
+        {
+            WriteNote(RewrapNote(_noteShown, 0, 0, 0).Text);
+        }
+
+        ImGui.InputTextMultiline(
+            "##lgtReportNote",
+            _noteBytes.AsSpan(),
+            new System.Numerics.Vector2(-1, 80 * ImGuiHelpers.GlobalScale),
+            ImGuiInputTextFlags.CallbackAlways | ImGuiInputTextFlags.NoHorizontalScroll | ImGuiInputTextFlags.NoUndoRedo,
+            OnNoteEdit);
+        _noteActive = ImGui.IsItemActive();
+        TipHelper.Last(DiagnosticTips.NoteBox);
+        var end = Array.IndexOf(_noteBytes, (byte)0);
+        _noteShown = Encoding.UTF8.GetString(_noteBytes, 0, end < 0 ? _noteBytes.Length : end);
+        _reportNote = NoteWrap.Unwrap(_noteShown);
+    }
+
+    private WrappedNote RewrapNote(string current, int cursor, int selectionStart, int selectionEnd)
+    {
+        _noteWrappedWidth = _noteWidth;
+        return NoteWrap.Rewrap(
+            _noteShown, current, cursor, selectionStart, selectionEnd, DiagnosticReport.MaxNoteChars, _noteWidth,
+            static line => ImGui.CalcTextSize(line).X, ImGui.IsKeyDown(ImGuiKey.RightArrow));
+    }
+
+    private void WriteNote(string text)
+    {
+        var length = Encoding.UTF8.GetBytes(text, _noteBytes.AsSpan(0, _noteBytes.Length - 1));
+        _noteBytes[length] = 0;
+        _noteShown = text;
+    }
+
+    // Runs inside InputTextMultiline every frame the box is active. Nothing may be thrown back into ImGui.
+    private int OnNoteEdit(ref ImGuiInputTextCallbackData data)
+    {
+        try
+        {
+            ReadOnlySpan<byte> bytes = data.BufTextSpan;
+            var current = Encoding.UTF8.GetString(bytes);
+            var cursor = CharIndex(bytes, data.CursorPos);
+            var start = CharIndex(bytes, data.SelectionStart);
+            var end = CharIndex(bytes, data.SelectionEnd);
+            UnwrapCopiedText();
+            if (current == _noteShown && _noteWidth == _noteWrappedWidth && !NoteWrap.IsInsideBreak(current, cursor)
+                && !NoteWrap.IsInsideBreak(current, start) && !NoteWrap.IsInsideBreak(current, end))
+            {
+                return 0;
+            }
+
+            var wrapped = RewrapNote(current, cursor, start, end);
+            _noteShown = wrapped.Text;
+            if (wrapped == new WrappedNote(current, cursor, start, end))
+            {
+                return 0;
+            }
+
+            var buffer = data.BufSpan;
+            var length = Encoding.UTF8.GetBytes(wrapped.Text, buffer[..^1]);
+            buffer[length] = 0;
+            data.BufTextLen = length;
+            data.BufDirty = 1;
+            data.CursorPos = Encoding.UTF8.GetByteCount(wrapped.Text.AsSpan(0, wrapped.Cursor));
+            data.SelectionStart = Encoding.UTF8.GetByteCount(wrapped.Text.AsSpan(0, wrapped.SelectionStart));
+            data.SelectionEnd = Encoding.UTF8.GetByteCount(wrapped.Text.AsSpan(0, wrapped.SelectionEnd));
+        }
+        catch (Exception ex)
+        {
+            if (!_noteFailureLogged)
+            {
+                _noteFailureLogged = true;
+                _log.Error("[LGT] Settings window note box failed: {Error}", LogScrub.Error(ex));
+            }
+        }
+
+        return 0;
+    }
+
+    private static int CharIndex(ReadOnlySpan<byte> utf8, int byteIndex) =>
+        Encoding.UTF8.GetCharCount(utf8[..Math.Clamp(byteIndex, 0, utf8.Length)]);
+
+    // ImGui has just copied or cut part of the box's text, added breaks and all: take them out of the clipboard.
+    private void UnwrapCopiedText()
+    {
+        var io = ImGui.GetIO();
+        var copying = (io.KeyCtrl && (ImGui.IsKeyDown(ImGuiKey.C) || ImGui.IsKeyDown(ImGuiKey.X) || ImGui.IsKeyDown(ImGuiKey.Insert)))
+            || (io.KeyShift && ImGui.IsKeyDown(ImGuiKey.Delete));
+        if (!copying)
+        {
+            return;
+        }
+
+        var copied = ImGui.GetClipboardText();
+        if (copied is not null && copied.Contains('\r', StringComparison.Ordinal) && _noteShown.Contains(copied, StringComparison.Ordinal))
+        {
+            ImGui.SetClipboardText(NoteWrap.Unwrap(copied));
+        }
+    }
+
+    // Note box: end.
+
     // The diagnostic report: a note box, the button, then the saved path with Open folder and Copy path, or the failure line.
     // OI-134 (2026-12-12; was: the report was gathered, built and written on this thread when the button was pressed): the
     // button starts it, the work runs in a task, and until it ends the button is disabled and the working text is shown.
@@ -774,8 +893,7 @@ public sealed class SettingsWindow : Window
         }
 
         ImGui.TextUnformatted(DiagnosticText.NoteLabel);
-        ImGui.InputTextMultiline("##lgtReportNote", ref _reportNote, DiagnosticReport.MaxNoteChars, new System.Numerics.Vector2(-1, 80 * ImGuiHelpers.GlobalScale));
-        TipHelper.Last(DiagnosticTips.NoteBox);
+        DrawNoteBox();
 
         bool pressed;
         ImGui.BeginDisabled(running);

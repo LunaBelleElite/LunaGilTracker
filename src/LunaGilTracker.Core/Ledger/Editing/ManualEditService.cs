@@ -36,9 +36,9 @@ public sealed record LedgerDraft(
 
 /// <summary>
 /// The editable fields of an entry, as the whole state the form wants it to have. Start from <see cref="From"/> and
-/// change what the user changed. The kind never changes in an edit.
+/// change what the user changed. The kind and the time never change in an edit.
 /// </summary>
-/// <param name="At">When it happened (UTC).</param>
+/// <param name="At">When it happened (UTC): the stored value, sent back unchanged.</param>
 /// <param name="ItemId">Base item id, when there is one.</param>
 /// <param name="Quality">NQ or HQ, when there is an item.</param>
 /// <param name="Quantity">How many.</param>
@@ -106,6 +106,9 @@ public sealed class ManualEditService
 
     /// <summary>The refusal when an edit would give a transfer an item, a price, a tax or another venue.</summary>
     public const string TransferFieldsMessage = "A transfer only moves gil: its item, price, tax and where it happened cannot be changed.";
+
+    /// <summary>The refusal when an edit would move an entry to another time (user decision 2026-12-13).</summary>
+    public const string TimeFixedMessage = "An entry's time cannot be changed. Delete it and add a new one instead.";
 
     /// <summary>The refusal when the entry gained a revision after the editor's form was filled from it.</summary>
     public const string StaleEditMessage = "This entry changed since you opened it. Close the editor and open it again.";
@@ -178,6 +181,12 @@ public sealed class ManualEditService
             return EditResult.Fail("This entry is deleted. Restore it before editing it.");
         }
 
+        // 2026-12-13 (user decision): the time is fixed. It is never taken from the edit below, so the stored value stays.
+        if (changes.At != current.At)
+        {
+            return EditResult.Fail(TimeFixedMessage);
+        }
+
         // Sweep L6 (2026-12-12): moving an untracked change on or off a retainer would sidestep the retainer-only
         // Acknowledge rule (and move it in or out of the player's balance), so its venue is fixed.
         if (current.Kind == LedgerKind.Adjustment && changes.Venue != current.Venue)
@@ -186,7 +195,7 @@ public sealed class ManualEditService
         }
 
         // v0.5.1 (OI-92): a Transfer only moves gil; an item, price, tax or another venue would clutter it or take it off the
-        // player's accounts. Only the time and the amount (and the reason) can change; an unchanged field is accepted.
+        // player's accounts. Only the amount (and the reason) can change; an unchanged field is accepted.
         if (current.Kind == LedgerKind.Transfer
             && (changes.ItemId != current.ItemId || changes.Quality != current.Quality || changes.Quantity != current.Quantity
                 || changes.UnitPrice != current.UnitPrice || changes.Tax != current.Tax || changes.Venue != current.Venue))
@@ -205,7 +214,6 @@ public sealed class ManualEditService
         var next = current with
         {
             Revision = current.Revision + 1,
-            At = changes.At,
             ItemId = changes.ItemId,
             Quality = changes.Quality,
             Quantity = changes.Quantity,

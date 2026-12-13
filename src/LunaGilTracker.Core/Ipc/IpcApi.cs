@@ -2,12 +2,13 @@ using System.Text;
 using System.Text.Json;
 using LunaGilTracker.Core.Abstractions;
 using LunaGilTracker.Core.Models;
+using LunaGilTracker.Core.WatchList;
 
 namespace LunaGilTracker.Core.Ipc;
 
 /// <summary>
-/// Builds the JSON every gate returns, from stored data only. Nothing here can start a network
-/// request, and no method throws: a failure comes back as <c>{"ok":false,"message":"..."}</c>.
+/// Answers every gate from stored data only; <see cref="AddToWatchList"/> is the one that changes it. Nothing here can
+/// start a network request, and no method throws: a failure comes back as <c>{"ok":false,"message":"..."}</c>.
 /// </summary>
 public sealed class IpcApi
 {
@@ -15,14 +16,20 @@ public sealed class IpcApi
 
     private readonly IPriceQuery _query;
     private readonly IWorldInfo _worlds;
+    private readonly WatchListService? _watch;
+    private readonly Action? _watchListChanged;
 
     /// <summary>Create the api.</summary>
     /// <param name="query">The stored-data questions.</param>
     /// <param name="worlds">World names, for the home world.</param>
-    public IpcApi(IPriceQuery query, IWorldInfo worlds)
+    /// <param name="watch">The shared watch list for the add gate, or null when there is none.</param>
+    /// <param name="watchListChanged">Told after the add gate adds an entry, so an open window can redraw.</param>
+    public IpcApi(IPriceQuery query, IWorldInfo worlds, WatchListService? watch = null, Action? watchListChanged = null)
     {
         _query = query;
         _worlds = worlds;
+        _watch = watch;
+        _watchListChanged = watchListChanged;
     }
 
     /// <summary>The contract version.</summary>
@@ -166,6 +173,93 @@ public sealed class IpcApi
             return FailJson(Failed);
         }
     }
+
+    /// <summary>
+    /// Watches an item on the home world, with no target price and no note. If the item already has an entry there,
+    /// whatever its quality, nothing changes. Call it on the thread that draws the window.
+    /// </summary>
+    /// <param name="itemId">The base item id.</param>
+    /// <param name="quality">Nq, Hq or Either, case-insensitive; empty means Either.</param>
+    /// <returns>JSON with <c>result</c> "Added" or "AlreadyWatched", or the failure object.</returns>
+    public string AddToWatchList(uint itemId, string quality)
+    {
+        try
+        {
+            if (_watch is null)
+            {
+                return FailJson("The LunaGilTracker watch list is not available.");
+            }
+
+            if (itemId == 0)
+            {
+                return FailJson("That is not a valid item.");
+            }
+
+            WatchQuality? wanted = (quality ?? string.Empty).Trim().ToUpperInvariant() switch
+            {
+                "NQ" => WatchQuality.Nq,
+                "HQ" => WatchQuality.Hq,
+                "EITHER" or "" => WatchQuality.Either,
+                _ => null,
+            };
+            if (wanted is not { } q)
+            {
+                return FailJson("The quality must be Nq, Hq or Either.");
+            }
+
+            if (_watch.IsReadOnly)
+            {
+                return FailJson("The watch list is read-only right now.");
+            }
+
+            var home = (_worlds.HomeWorldName ?? string.Empty).Trim();
+            if (home.Length == 0)
+            {
+                return FailJson("Log in to a character so LunaGilTracker knows your home world.");
+            }
+
+            // A blank world name is an entry loaded before login; it means the home world too.
+            var scope = new MarketScope(ScopeKind.World, home);
+            if (_watch.Entries.Any(e => e.ItemId == itemId
+                && (e.Scope == scope || (e.Scope.Kind == ScopeKind.World && string.IsNullOrWhiteSpace(e.Scope.Name)))))
+            {
+                return AddJson(itemId, "AlreadyWatched");
+            }
+
+            // No name: the watch list resolves the home world itself, as the window's add box does.
+            var added = _watch.Add(itemId, q, ScopeKind.World, null, null);
+            if (!added.Ok)
+            {
+                return FailJson("LunaGilTracker could not add that item on your home world.");
+            }
+
+            try
+            {
+                _watchListChanged?.Invoke();
+            }
+            catch (Exception)
+            {
+                // The entry is saved; a window that could not be told redraws on its own timer.
+            }
+
+            return AddJson(itemId, "Added");
+        }
+        catch (Exception)
+        {
+            return FailJson("LunaGilTracker could not save the watch list.");
+        }
+    }
+
+    private static string AddJson(uint itemId, string result) =>
+        Write(w =>
+        {
+            w.WriteStartObject();
+            w.WriteBoolean("ok", true);
+            w.WriteString("message", string.Empty);
+            w.WriteNumber("itemId", itemId);
+            w.WriteString("result", result);
+            w.WriteEndObject();
+        });
 
     private static string FailJson(string message) =>
         Write(w =>

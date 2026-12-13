@@ -116,8 +116,27 @@ public sealed class LedgerService : ILedgerSink
 
         _labeler = new GilCauseLabeler(settings);
         _tracker = new GilDeltaTracker(newId, settings, _labeler, line => Say(_debug, line));
-        _pairer = new PurchasePairer(newId, settings, _tracker, _debug);
-        _vendor = new VendorTradeBuilder(newId, settings, _tracker);
+        // Late gil (2026-12-13): a change read after a shop trade was given up settles that trade the same way as a market
+        // purchase below; its remainder must be named exactly (a held message, a waiting market purchase or request).
+        // Guards (2026-12-13, late-guards): a waiting trade whose window ran out waits while a young drop could still settle a
+        // given-up market purchase, and a change the late search found nothing for is searched again only once the held
+        // messages or the market lists have changed.
+        _vendor = new VendorTradeBuilder(newId, settings, _tracker, Revisable,
+            (amount, at) => _labeler.NamesExactly(amount, at) || _pairer?.WaitsForExactly(amount, at) == true,
+            sign => sign < 0 && _pairer?.GivenUpCount > 0,
+            () => _labeler.Version + (_pairer?.Version ?? 0));
+
+        // Late gil (2026-12-13): a drop read after a purchase was given up settles that purchase (a new revision), only while
+        // the entry is still the automatic one; any remainder must be named exactly (here: a held message, a waiting shop
+        // trade, or shop trades given up earlier, which the shop builder settles from it right after in the same drain).
+        // The pairer runs first, so when one drop could settle either list it settles one of them, never both: each claim
+        // takes its gil out of the tracker.
+        // Guards (2026-12-13, late-guards): the same names also keep a drop they name whole from any settlement, and the two
+        // hooks after them are the twins of the shop builder's above.
+        _pairer = new PurchasePairer(newId, settings, _tracker, _debug, MayRevise,
+            (amount, at) => _labeler.NamesExactly(amount, at) || _vendor.WaitsForExactly(amount, at) || _vendor.GivenUpExactly(amount, at),
+            sign => _vendor.HasGivenUp(sign),
+            () => _labeler.Version + _vendor.Version);
         _craft = new CraftDetector(newId);
         _taxBook = new TaxBook();
         _reader = new RetainerSaleMessageReader(newId, settings, ExpectedTax);
@@ -225,10 +244,16 @@ public sealed class LedgerService : ILedgerSink
 
                 // Claimers first (purchases, vendor trades, retainer visits), then the gil expiry that would otherwise
                 // file their gil changes as unexplained. The tracker also holds changes near unresolved work.
+                // Late gil guards (2026-12-13): both given-up lists are settled before either finishes a waiting entry whose
+                // window ran out, so neither takes as a mismatch a change the other would settle; and a change a given-up
+                // entry may yet take is held while it is younger than the transfer window.
+                Guard("late gil: purchases", () => Keep(_pairer.SettleLateGil(now)));
+                Guard("late gil: vendor trades", () => Keep(Checked(_vendor.SettleLateGil(now), vendor: true)));
                 Guard("purchase time-outs", () => Keep(_pairer.Resolve(now)));
                 Guard("vendor time-outs", () => Keep(Checked(_vendor.Resolve(now), vendor: true)));
                 Guard("retainer visits", () => ResolveRetainers(now, close: false));
-                Guard("gil expiry", () => Keep(Checked(_tracker.Resolve(now, at => _pairer.HasUnresolvedNear(at) || _vendor.HasUnresolvedNear(at)), vendor: false)));
+                Guard("gil expiry", () => Keep(Checked(_tracker.Resolve(now, at => _pairer.HasUnresolvedNear(at) || _vendor.HasUnresolvedNear(at)
+                    || _pairer.HoldsForLateGil(at, now) || _vendor.HoldsForLateGil(at, now)), vendor: false)));
                 Guard("gil accounting check", CheckAccounting);
                 Guard("writing entries", Persist);
                 Guard("retrying the retainer save", RetrySnapshots);
@@ -708,6 +733,24 @@ public sealed class LedgerService : ILedgerSink
     {
         _retainerWatch = true;
         _lastRetainerAt = at;
+    }
+
+    // Late gil (2026-12-13): an automatic entry handed out earlier may get a new revision only while its latest revision (stored
+    // or still waiting to be written) is still that one. Every user edit or delete writes a new revision, so this refuses after
+    // any of them; it also refuses on a read-only ledger, with capture off, and when the entry was given up on after failed
+    // writes (it is then not found).
+    private bool MayRevise(LedgerEntry booked) => Revisable(booked) is not null;
+
+    // The same rule, returning that latest revision (stored or waiting), so a revision builds on it, demotion notes and all.
+    private LedgerEntry? Revisable(LedgerEntry booked)
+    {
+        if (CurrentCharacter is not { } who || !booked.Character.Equals(who) || _readOnly.Contains(who) || !_settings().Enabled)
+        {
+            return null;
+        }
+
+        var latest = CurrentEntries(who).FirstOrDefault(e => e.Id == booked.Id);
+        return latest is not null && latest.Revision == booked.Revision ? latest : null;
     }
 
     private IReadOnlyList<LedgerEntry> CurrentEntries(CharacterKey character)

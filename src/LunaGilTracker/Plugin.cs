@@ -292,7 +292,7 @@ public sealed class Plugin : IDalamudPlugin
             {
                 var registrar = Step("ipc registrar", () =>
                 {
-                    var r = new IpcRegistrar(host, new IpcApi(query, world));
+                    var r = new IpcRegistrar(host, new IpcApi(query, world, watch, () => _main?.WatchListChanged()));
                     r.Register();
                     return r;
                 });
@@ -443,7 +443,7 @@ public sealed class Plugin : IDalamudPlugin
             var mergeDialog = Step("ledger merge dialog", () => new LedgerMergeDialog(store, merge, current, Log, () => _config.Theme));
             if (editor is not null && mergeDialog is not null)
             {
-                _ledgerWindow = Step("ledger window", () => new LedgerWindow(store, market, names, _clock, current, editor, mergeDialog, Log, () => _config.Theme, service.RetainerSnapshots, snapshots is null ? null : snapshots.Read, service.ForgetRetainer));
+                _ledgerWindow = Step("ledger window", () => new LedgerWindow(store, market, names, _clock, current, editor, mergeDialog, Log, () => _config.Theme, service.RetainerSnapshots, snapshots is null ? null : snapshots.Read, service.ForgetRetainer, _config.Settings, SaveConfig));
                 AddWindow("ledger entry editor", editor);
                 AddWindow("ledger merge dialog", mergeDialog);
             }

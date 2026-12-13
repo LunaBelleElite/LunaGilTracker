@@ -63,6 +63,8 @@ public static class SettingsRepair
         // A string member that arrived as null (or an explicit JSON null) becomes its default text.
         if (settings.DefaultScopeName is null) { settings.DefaultScopeName = d.DefaultScopeName; fixedNames.Add(nameof(settings.DefaultScopeName)); }
         if (settings.SortColumn is null) { settings.SortColumn = d.SortColumn; fixedNames.Add(nameof(settings.SortColumn)); }
+        if (settings.EntriesSortColumn is null) { settings.EntriesSortColumn = d.EntriesSortColumn; fixedNames.Add(nameof(settings.EntriesSortColumn)); }
+        if (settings.EntriesHiddenColumns is null) { settings.EntriesHiddenColumns = new List<string>(); fixedNames.Add(nameof(settings.EntriesHiddenColumns)); }
 
         return settings;
     }

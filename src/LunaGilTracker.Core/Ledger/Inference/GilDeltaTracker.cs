@@ -225,6 +225,34 @@ public sealed class GilDeltaTracker
     }
 
     /// <summary>
+    /// Takes part of one pending change (late gil, 2026-12-13): the claim is for <paramref name="amount"/> in the change's
+    /// own sign and at its time. The whole change when the amount equals it; otherwise the rest stays pending as a new
+    /// change (a new id, the same time), so it can still be claimed or labelled on its own.
+    /// </summary>
+    /// <param name="deltaId">The pending change.</param>
+    /// <param name="amount">How much of it to take (positive, at most the change's size).</param>
+    /// <returns>The claim, or null when the change is not pending or the amount does not fit in it.</returns>
+    public GilClaim? ClaimPart(Guid deltaId, long amount)
+    {
+        var change = _pending.FirstOrDefault(p => p.Id == deltaId);
+        if (change is null || amount <= 0 || amount > Views.Saturating.Abs(change.Delta))
+        {
+            return null;
+        }
+
+        var sign = Math.Sign(change.Delta);
+        var index = _pending.IndexOf(change);
+        _pending.RemoveAt(index);
+        var rest = change.Delta - (sign * amount);
+        if (rest != 0)
+        {
+            _pending.Insert(index, new PendingGilChange(Guid.NewGuid(), rest, change.At));
+        }
+
+        return new GilClaim(change.Id, sign * amount, change.At);
+    }
+
+    /// <summary>
     /// Notes a change in a retainer's gil. When the player's gil moved by the opposite amount within the
     /// <see cref="LedgerSettings.TransferWindow"/> (before or after), the two are one transfer: the player side is
     /// claimed and booked as a Solid Transfer entry (2026-12-12; it used to record nothing).
