@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0.0 - 2026-12-13
+
+- Changed: Made vs spent and Crafted profit are now line graphs instead of bars. Each adds up across the range you pick, starting at zero on the left and filling to the right, like your balance.
+- Made vs spent has a green Made line and a red Spent line, so the gap between them is what you netted. The totals are above the graph.
+- Crafted profit is one line, green if you came out even or ahead over the range and red if you lost gil.
+- Hover the graph to see that day's figures (or hour's, or week's) and the totals up to then.
+
 ## 1.3.0.0 - 2026-12-13
 
 - New: Luna Profit Board can add items to your watch list from its right-click menu. They are watched on your home world, NQ and HQ, with no target price, and ones you already watch there are left alone.

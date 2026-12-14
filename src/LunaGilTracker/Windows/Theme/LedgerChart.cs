@@ -8,9 +8,9 @@ using LunaGilTracker.Core.Ui.Tips;
 namespace LunaGilTracker.Windows.Theme;
 
 /// <summary>
-/// The gil chart, drawn with the window draw list only: a balance line, paired made and spent bars, or crafted-profit
-/// bars. The geometry comes from <see cref="ChartLayout"/>; this class only turns it into draw calls. It reads
-/// the series it is given, fetches nothing and never throws.
+/// The gil chart, drawn with the window draw list only: a balance line, made and spent running-total lines, or a
+/// crafted-profit running-total line. The geometry comes from <see cref="ChartLayout"/>; this class only turns it into
+/// draw calls. It reads the series it is given, fetches nothing and never throws.
 /// </summary>
 public static class LedgerChart
 {
@@ -54,7 +54,7 @@ public static class LedgerChart
 
         dl.AddText(origin, theme.Text, ChartLayout.Title(series.IsRelative, view, series.IncludesRetainers));
         var legendY = origin.Y + line + pad;
-        DrawLegend(dl, new Vector2(origin.X, legendY), view, series.IncludesRetainers, theme, s, line);
+        DrawLegend(dl, new Vector2(origin.X, legendY), view, series, theme, s, line);
         if (hovered && view == GilViewKind.Balance && series.IncludesRetainers && ImGui.GetMousePos().Y < legendY + line)
         {
             Tip.Show(GilTrackerTips.ChartTotalGil);
@@ -69,7 +69,7 @@ public static class LedgerChart
 
         var top = legendY + line + (6f * s);
         var axisW = 0f;
-        var layoutProbe = ChartLayout.Create(series.Points, view, 100f, 100f, s);
+        var layoutProbe = ChartLayout.Create(series.Points, view, 100f, 100f);
         foreach (var t in layoutProbe.TickLabels)
         {
             axisW = Math.Max(axisW, ImGui.CalcTextSize(t).X);
@@ -84,7 +84,7 @@ public static class LedgerChart
             return;
         }
 
-        var layout = ChartLayout.Create(series.Points, view, plotW, plotH, s, series.Axis.Count, line + (2f * s));
+        var layout = ChartLayout.Create(series.Points, view, plotW, plotH, series.Axis.Count, line + (2f * s));
         var zone = TimeZoneInfo.Local;
 
         // Dashed horizontal gridlines with compact value labels.
@@ -107,8 +107,13 @@ public static class LedgerChart
             dl.AddText(new Vector2(x, plotMax.Y + (2f * s)), theme.TextMuted, text);
         }
 
-        // 5 px on the left so the balance line's starting dot, which sits on the edge, is not cut in half.
-        dl.PushClipRect(plotMin - new Vector2(5f * s, 0), plotMax + new Vector2(2f * s, 2f * s), true);
+        // 5 px on the left so the balance line's starting dot, which sits on the edge, is not cut in half. A running-total
+        // line can end on the top, bottom or right edge, so those views leave room for its end dot there too.
+        var totals = view != GilViewKind.Balance;
+        dl.PushClipRect(
+            plotMin - new Vector2(5f * s, totals ? 6f * s : 0),
+            plotMax + new Vector2((totals ? 6f : 2f) * s, (totals ? 6f : 2f) * s),
+            true);
         try
         {
             switch (view)
@@ -116,11 +121,8 @@ public static class LedgerChart
                 case GilViewKind.Balance:
                     DrawBalance(dl, plotMin, plotMax, layout, series, theme, s, line);
                     break;
-                case GilViewKind.MadeVsSpent:
-                    DrawBars(dl, plotMin, layout, theme, s, paired: true);
-                    break;
                 default:
-                    DrawBars(dl, plotMin, layout, theme, s, paired: false);
+                    DrawLines(dl, plotMin, layout, theme, s);
                     break;
             }
 
@@ -135,25 +137,22 @@ public static class LedgerChart
         }
     }
 
-    private static void DrawLegend(ImDrawListPtr dl, Vector2 at, GilViewKind view, bool includesRetainers, LedgerTheme theme, float s, float line)
+    private static void DrawLegend(ImDrawListPtr dl, Vector2 at, GilViewKind view, BalanceSeriesResult series, LedgerTheme theme, float s, float line)
     {
         var x = at.X;
         var sw = line * 0.7f;
-        foreach (var label in ChartLayout.LegendLabels(view, includesRetainers))
+        foreach (var entry in ChartLayout.Legend(view, series.Points, series.IncludesRetainers))
         {
-            var colour = label switch
+            // Net has nothing drawn for it on the plot, so it has no swatch.
+            if (entry.Tone != ChartTone.Plain)
             {
-                "Made" => theme.Gain,
-                "Spent" => theme.Loss,
-                "Net" => theme.Text,
-                "Balance" or "Total gil" => theme.Accent,
-                _ => theme.Gain,
-            };
-            var y = at.Y + ((line - sw) / 2f);
-            dl.AddRectFilled(new Vector2(x, y), new Vector2(x + sw, y + sw), colour);
-            x += sw + (4f * s);
-            dl.AddText(new Vector2(x, at.Y), theme.TextMuted, label);
-            x += ImGui.CalcTextSize(label).X + (12f * s);
+                var y = at.Y + ((line - sw) / 2f);
+                dl.AddRectFilled(new Vector2(x, y), new Vector2(x + sw, y + sw), ToneColour(entry.Tone, theme));
+                x += sw + (4f * s);
+            }
+
+            dl.AddText(new Vector2(x, at.Y), theme.TextMuted, entry.Label);
+            x += ImGui.CalcTextSize(entry.Label).X + (12f * s);
         }
     }
 
@@ -224,37 +223,55 @@ public static class LedgerChart
         dl.AddText(new Vector2(x, y), theme.TextMuted, text);
     }
 
-    private static void DrawBars(ImDrawListPtr dl, Vector2 plotMin, ChartLayout layout, LedgerTheme theme, float s, bool paired)
+    // The made-vs-spent and crafted-profit views: every shaded area first, then the lines, then their end dots on top.
+    private static void DrawLines(ImDrawListPtr dl, Vector2 plotMin, ChartLayout layout, LedgerTheme theme, float s)
     {
-        foreach (var bar in layout.Bars)
+        Vector2 P(ChartVertex v) => new(plotMin.X + v.X, plotMin.Y + v.Y);
+        foreach (var chart in layout.Lines)
         {
-            if (paired)
+            var fill = WithAlpha(ToneColour(chart.Tone, theme), 0.10f);
+            foreach (var p in chart.Shading)
             {
-                Bar(dl, plotMin, bar.Made, theme.Gain, s, upward: true);
-                Bar(dl, plotMin, bar.Spent, theme.Loss, s, upward: true);
-                var y = plotMin.Y + bar.NetY;
-                dl.AddLine(new Vector2(plotMin.X + bar.MarkerLeft, y), new Vector2(plotMin.X + bar.MarkerRight, y), theme.Text, 2f * s);
+                if (p.Count == 4)
+                {
+                    dl.AddQuadFilled(P(p[0]), P(p[1]), P(p[2]), P(p[3]), fill);
+                }
+                else if (p.Count == 3)
+                {
+                    dl.AddTriangleFilled(P(p[0]), P(p[1]), P(p[2]), fill);
+                }
             }
-            else
+        }
+
+        foreach (var chart in layout.Lines)
+        {
+            var colour = ToneColour(chart.Tone, theme);
+            for (var i = 1; i < chart.Corners.Count; i++)
             {
-                var up = bar.Made.Y < layout.ValueToY(0) - 0.01f || bar.Made.Height < 0.01f;
-                Bar(dl, plotMin, bar.Made, up ? theme.Gain : theme.Loss, s, up);
+                dl.AddLine(P(chart.Corners[i - 1]), P(chart.Corners[i]), colour, 2f * s);
             }
+        }
+
+        foreach (var chart in layout.Lines)
+        {
+            if (chart.Corners.Count == 0)
+            {
+                continue;
+            }
+
+            var end = P(chart.Corners[^1]);
+            dl.AddCircleFilled(end, 6f * s, ThemeSurfaces.CardColour(theme));
+            dl.AddCircleFilled(end, 4f * s, ToneColour(chart.Tone, theme));
         }
     }
 
-    private static void Bar(ImDrawListPtr dl, Vector2 plotMin, ChartRect r, uint colour, float s, bool upward)
+    private static uint ToneColour(ChartTone tone, LedgerTheme theme) => tone switch
     {
-        if (r.Width <= 0f || r.Height <= 0f)
-        {
-            return;
-        }
-
-        var min = new Vector2(plotMin.X + r.X, plotMin.Y + r.Y);
-        var max = new Vector2(plotMin.X + r.Right, plotMin.Y + r.Bottom);
-        var round = Math.Min(4f * s, Math.Min(r.Width / 2f, r.Height));
-        dl.AddRectFilled(min, max, colour, round, upward ? ImDrawFlags.RoundCornersTop : ImDrawFlags.RoundCornersBottom);
-    }
+        ChartTone.Accent => theme.Accent,
+        ChartTone.Loss => theme.Loss,
+        ChartTone.Plain => theme.Text,
+        _ => theme.Gain,
+    };
 
     private static void DrawHover(
         ImDrawListPtr dl, Vector2 plotMin, Vector2 plotMax, ChartLayout layout, BalanceSeriesResult series,
@@ -279,7 +296,7 @@ public static class LedgerChart
         ImGui.PushTextWrapPos(ImGui.GetFontSize() * 24f);
         try
         {
-            foreach (var text in ChartLayout.TooltipLines(series.Points[index], view, zone, series.IncludesRetainers))
+            foreach (var text in ChartLayout.TooltipLines(series.Points, index, view, zone, series.IncludesRetainers))
             {
                 ImGui.TextUnformatted(text);
             }

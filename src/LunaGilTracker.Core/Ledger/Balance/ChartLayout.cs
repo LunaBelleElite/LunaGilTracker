@@ -1,48 +1,51 @@
 using System.Globalization;
+using LunaGilTracker.Core.Ledger.Views;
 
 namespace LunaGilTracker.Core.Ledger.Balance;
 
-/// <summary>A rectangle in plot-local pixels (origin top-left, y down).</summary>
-/// <param name="X">Left edge.</param>
-/// <param name="Y">Top edge.</param>
-/// <param name="Width">Width, never negative.</param>
-/// <param name="Height">Height, never negative.</param>
-public readonly record struct ChartRect(float X, float Y, float Width, float Height)
-{
-    /// <summary>The right edge.</summary>
-    public float Right => X + Width;
-
-    /// <summary>The bottom edge.</summary>
-    public float Bottom => Y + Height;
-}
-
-/// <summary>The bars of one bucket.</summary>
-/// <param name="Index">The bucket's index in the series.</param>
-/// <param name="Made">The made bar (or the single crafted-profit bar).</param>
-/// <param name="Spent">The spent bar; zero width for the single-bar view.</param>
-/// <param name="NetY">The y of the net marker.</param>
-/// <param name="MarkerLeft">The net marker's left x.</param>
-/// <param name="MarkerRight">The net marker's right x.</param>
-public sealed record ChartBar(int Index, ChartRect Made, ChartRect Spent, float NetY, float MarkerLeft, float MarkerRight);
-
-/// <summary>One corner of the balance line.</summary>
+/// <summary>One corner of a chart line or shaded area.</summary>
 /// <param name="X">The x in plot pixels.</param>
 /// <param name="Y">The y in plot pixels.</param>
 public readonly record struct ChartVertex(float X, float Y);
 
+/// <summary>Which colour a line or legend entry takes; the drawing code maps it to the theme.</summary>
+public enum ChartTone
+{
+    /// <summary>The balance line.</summary>
+    Accent,
+
+    /// <summary>Gil coming in, or a profit.</summary>
+    Gain,
+
+    /// <summary>Gil going out, or a loss.</summary>
+    Loss,
+
+    /// <summary>A figure with nothing drawn for it (net).</summary>
+    Plain,
+}
+
+/// <summary>One running-total line of the made-vs-spent or crafted-profit view.</summary>
+/// <param name="Tone">The line's colour.</param>
+/// <param name="Total">The running total at the last bucket.</param>
+/// <param name="Corners">Zero at the left edge, then the running total at each bucket's slot centre; empty with no buckets.</param>
+/// <param name="Shading">
+/// The polygons filling the area between the line and zero, of three or four corners, convex and clockwise on screen. A
+/// segment that crosses zero is split there, so no polygon crosses itself.
+/// </param>
+public sealed record ChartLine(ChartTone Tone, long Total, IReadOnlyList<ChartVertex> Corners, IReadOnlyList<IReadOnlyList<ChartVertex>> Shading);
+
+/// <summary>One entry of the chart's legend.</summary>
+/// <param name="Tone">The swatch colour; <see cref="ChartTone.Plain"/> has no swatch.</param>
+/// <param name="Label">The text.</param>
+public sealed record ChartLegendEntry(ChartTone Tone, string Label);
+
 /// <summary>
 /// Pure chart geometry in plain floats and doubles, in plot-local pixels (origin top-left, y down). It knows nothing
-/// about drawing: it turns a series' points into an axis range, round tick values, bar rectangles, label positions
+/// about drawing: it turns a series' points into an axis range, round tick values, line and shading corners, label positions
 /// and the texts the chart shows.
 /// </summary>
 public sealed class ChartLayout
 {
-    /// <summary>The widest one bar may be, in unscaled pixels.</summary>
-    public const float MaxBarThickness = 24f;
-
-    /// <summary>The gap between the made and spent bar of one bucket, in unscaled pixels.</summary>
-    public const float BarGap = 2f;
-
     /// <summary>The least distance between two x labels, in pixels.</summary>
     public const float LabelSpacing = 60f;
 
@@ -50,10 +53,10 @@ public sealed class ChartLayout
     private readonly int _points;
     private readonly float _width;
     private readonly float _height;
-    private readonly IReadOnlyList<ChartBar> _bars;
+    private readonly IReadOnlyList<ChartLine> _lines;
     private readonly float _room;
 
-    private ChartLayout(int count, int points, float width, float height, double min, double max, IReadOnlyList<double> ticks, IReadOnlyList<ChartBar> bars, float room = 0f)
+    private ChartLayout(int count, int points, float width, float height, double min, double max, IReadOnlyList<double> ticks, IReadOnlyList<ChartLine> lines, float room = 0f)
     {
         _room = room;
         _count = count;
@@ -63,7 +66,7 @@ public sealed class ChartLayout
         Min = min;
         Max = max;
         Ticks = ticks;
-        _bars = bars;
+        _lines = lines;
     }
 
     /// <summary>The value at the bottom of the plot.</summary>
@@ -88,36 +91,37 @@ public sealed class ChartLayout
         return (texts[0], texts[1]);
     }
 
-    /// <summary>The bars, one per bucket; empty for the balance view.</summary>
-    public IReadOnlyList<ChartBar> Bars => _bars;
+    /// <summary>
+    /// The running-total lines: made then spent for that view, one for crafted profit, none for the balance view.
+    /// </summary>
+    public IReadOnlyList<ChartLine> Lines => _lines;
 
     /// <summary>Lays a series out.</summary>
     /// <remarks>
     /// Balance: the range is tight to the lowest and highest balance plus 8 percent padding each side (at least 1 gil), so a
     /// flat series still has height; ticks sit inside the range, and when the chosen step would leave fewer than three
-    /// ticks the range is widened to the nearer extra ticks until three fit. Bar views: the range always includes zero and is
-    /// widened to whole tick steps, so zero is a tick. Ticks use 1, 2 or 5 times a power of ten, the smallest step
-    /// that gives at most five of them. Every bucket owns an equal slot; its x is the slot centre. Slots past the last point
-    /// (time still to come) stay empty. A scale that is negative,
-    /// zero or NaN counts as 0, so no rectangle ever has a negative width.
+    /// ticks the range is widened to the nearer extra ticks until three fit. Running-total views: the range covers zero and
+    /// every running total and is widened to whole tick steps, so zero is a tick. Ticks use 1, 2 or 5 times a power of ten,
+    /// the smallest step that gives at most five of them. Every bucket owns an equal slot; its x is the slot centre. Slots
+    /// past the last point (time still to come) stay empty.
     /// </remarks>
     /// <param name="points">The series points, oldest first.</param>
     /// <param name="view">Which series is drawn.</param>
     /// <param name="plotWidth">The plot's width in pixels.</param>
     /// <param name="plotHeight">The plot's height in pixels.</param>
-    /// <param name="scale">The UI scale applied to bar thickness and gap.</param>
     /// <param name="slots">How many equal slots the x axis has; 0, or fewer than the points, means one per point.</param>
     /// <param name="labelRoom">
     /// The pixels the balance view keeps free above <see cref="Max"/> and below <see cref="Min"/>, so a label above the highest
     /// point or below the lowest does not sit on the line. Ignored when it is over a quarter of the plot height.
     /// </param>
     /// <returns>The layout.</returns>
-    public static ChartLayout Create(IReadOnlyList<BalancePoint> points, GilViewKind view, float plotWidth, float plotHeight, float scale = 1f, int slots = 0, float labelRoom = 0f)
+    public static ChartLayout Create(IReadOnlyList<BalancePoint> points, GilViewKind view, float plotWidth, float plotHeight, int slots = 0, float labelRoom = 0f)
     {
         var n = points.Count;
         double lo, hi;
-        var bars = view != GilViewKind.Balance;
-        if (!bars)
+        var totals = view != GilViewKind.Balance;
+        var lines = totals ? RunningLines(points, view) : new List<(ChartTone Tone, long[] Totals)>();
+        if (!totals)
         {
             lo = n == 0 ? 0 : points.Min(p => Math.Min(p.Low, p.Closing));
             hi = n == 0 ? 0 : points.Max(p => Math.Max(p.High, p.Closing));
@@ -129,13 +133,10 @@ public sealed class ChartLayout
         {
             lo = 0;
             hi = 0;
-            foreach (var p in points)
+            foreach (var v in lines.SelectMany(l => l.Totals))
             {
-                foreach (var v in view == GilViewKind.MadeVsSpent ? new[] { p.Made, p.Spent, p.Net } : new[] { p.CraftedProfit })
-                {
-                    lo = Math.Min(lo, v);
-                    hi = Math.Max(hi, v);
-                }
+                lo = Math.Min(lo, v);
+                hi = Math.Max(hi, v);
             }
 
             if (hi - lo < 2)
@@ -144,9 +145,8 @@ public sealed class ChartLayout
             }
         }
 
-        scale = scale > 0f ? scale : 0f; // a negative, NaN or zero scale draws zero-width bars, never negative ones
-        var step = PickStep(lo, hi, bars);
-        if (bars)
+        var step = PickStep(lo, hi, totals);
+        if (totals)
         {
             lo = Math.Floor(lo / step) * step;
             hi = Math.Ceiling(hi / step) * step;
@@ -158,9 +158,9 @@ public sealed class ChartLayout
 
         var ticks = TicksIn(lo, hi, step);
         var count = Math.Max(slots, n);
-        var room = !bars && labelRoom > 0f && labelRoom * 4f <= plotHeight ? labelRoom : 0f;
-        var layout = new ChartLayout(count, n, plotWidth, plotHeight, lo, hi, ticks, Array.Empty<ChartBar>(), room);
-        return bars ? new ChartLayout(count, n, plotWidth, plotHeight, lo, hi, ticks, layout.BuildBars(points, view, scale)) : layout;
+        var room = !totals && labelRoom > 0f && labelRoom * 4f <= plotHeight ? labelRoom : 0f;
+        var layout = new ChartLayout(count, n, plotWidth, plotHeight, lo, hi, ticks, Array.Empty<ChartLine>(), room);
+        return totals ? new ChartLayout(count, n, plotWidth, plotHeight, lo, hi, ticks, layout.BuildLines(lines)) : layout;
     }
 
     /// <summary>Maps a value to a plot y (0 at the top, the plot height at <see cref="Min"/>).</summary>
@@ -382,6 +382,31 @@ public sealed class ChartLayout
         return lines;
     }
 
+    /// <summary>The tooltip's lines for the bucket at an index, with the running totals up to it for the running-total views.</summary>
+    /// <param name="points">The series points.</param>
+    /// <param name="index">The hovered bucket.</param>
+    /// <param name="view">The shown series.</param>
+    /// <param name="zone">The zone for the heading.</param>
+    /// <param name="includesRetainers">True when the balances include the retainers' gil.</param>
+    /// <returns>The lines.</returns>
+    public static IReadOnlyList<string> TooltipLines(IReadOnlyList<BalancePoint> points, int index, GilViewKind view, TimeZoneInfo zone, bool includesRetainers = false)
+    {
+        var lines = new List<string>(TooltipLines(points[index], view, zone, includesRetainers));
+        if (view == GilViewKind.MadeVsSpent)
+        {
+            var totals = RunningLines(points, view);
+            lines.Add("Made so far: " + Gil(totals[0].Totals[index]));
+            lines.Add("Spent so far: " + Gil(totals[1].Totals[index]));
+            lines.Add("Net so far: " + Gil(Running(points, p => p.Net)[index]));
+        }
+        else if (view == GilViewKind.CraftedProfit)
+        {
+            lines.Add("Crafted profit so far: " + Gil(RunningLines(points, view)[0].Totals[index]));
+        }
+
+        return lines;
+    }
+
     /// <summary>The short x-axis label of a bucket, local time: hour "HH:mm", day and week "MMM d", month "MMM".</summary>
     /// <param name="point">The bucket.</param>
     /// <param name="zone">The zone to show it in.</param>
@@ -414,15 +439,30 @@ public sealed class ChartLayout
 
     /// <summary>The legend entries of a view, so colour is never the only cue.</summary>
     /// <param name="view">The shown series.</param>
+    /// <param name="points">The series points; the made-vs-spent view shows their totals.</param>
     /// <param name="includesRetainers">True when the balances include the retainers' gil.</param>
-    /// <returns>The labels, in drawing order.</returns>
-    public static IReadOnlyList<string> LegendLabels(GilViewKind view, bool includesRetainers = false) => view switch
+    /// <returns>The entries, in drawing order.</returns>
+    public static IReadOnlyList<ChartLegendEntry> Legend(GilViewKind view, IReadOnlyList<BalancePoint> points, bool includesRetainers = false)
     {
-        GilViewKind.Balance => new[] { includesRetainers ? "Total gil" : "Balance" },
-        GilViewKind.MadeVsSpent => new[] { "Made", "Spent", "Net" },
-        GilViewKind.CraftedProfit => new[] { "Crafted profit" },
-        _ => Array.Empty<string>(),
-    };
+        switch (view)
+        {
+            case GilViewKind.Balance:
+                return new[] { new ChartLegendEntry(ChartTone.Accent, includesRetainers ? "Total gil" : "Balance") };
+            case GilViewKind.MadeVsSpent:
+                var lines = RunningLines(points, view);
+                var net = Last(Running(points, p => p.Net));
+                return new[]
+                {
+                    new ChartLegendEntry(ChartTone.Gain, "Made " + Compact(Last(lines[0].Totals))),
+                    new ChartLegendEntry(ChartTone.Loss, "Spent " + Compact(Last(lines[1].Totals))),
+                    new ChartLegendEntry(ChartTone.Plain, "Net " + (net > 0 ? "+" : string.Empty) + Compact(net)),
+                };
+            case GilViewKind.CraftedProfit:
+                return new[] { new ChartLegendEntry(RunningLines(points, view)[0].Tone, "Crafted profit") };
+            default:
+                return Array.Empty<ChartLegendEntry>();
+        }
+    }
 
     private static string Gil(long v) => v.ToString("N0", CultureInfo.InvariantCulture) + " gil";
 
@@ -493,36 +533,83 @@ public sealed class ChartLayout
         return ticks;
     }
 
-    private List<ChartBar> BuildBars(IReadOnlyList<BalancePoint> points, GilViewKind view, float scale)
+    // The made and spent running totals, or the crafted-profit one, each with its colour. The sums saturate like BalanceSeries'.
+    private static List<(ChartTone Tone, long[] Totals)> RunningLines(IReadOnlyList<BalancePoint> points, GilViewKind view)
     {
-        var result = new List<ChartBar>(points.Count);
-        var slot = _width / Math.Max(1, _count);
-        var thick = MaxBarThickness * scale;
-        var gap = BarGap * scale;
-        var zero = ValueToY(0);
-        for (var i = 0; i < points.Count; i++)
+        if (view == GilViewKind.MadeVsSpent)
         {
-            var p = points[i];
-            var cx = IndexToX(i);
-            if (view == GilViewKind.CraftedProfit)
-            {
-                var w = Math.Min(thick, slot * 0.8f);
-                result.Add(new ChartBar(i, Bar(cx - w / 2, w, zero, ValueToY(p.CraftedProfit)), new ChartRect(cx, zero, 0, 0), zero, cx - w / 2, cx + w / 2));
-                continue;
-            }
-
-            var pair = Math.Min(slot * 0.8f, (2 * thick) + gap);
-            var g = Math.Min(gap, pair / 3);
-            var each = (pair - g) / 2;
-            var left = cx - (each + g / 2);
-            var rightX = cx + g / 2;
-            var netY = ValueToY(p.Net);
-            result.Add(new ChartBar(i, Bar(left, each, zero, ValueToY(p.Made)), Bar(rightX, each, zero, ValueToY(p.Spent)), netY, left, rightX + each));
+            return new() { (ChartTone.Gain, Running(points, p => p.Made)), (ChartTone.Loss, Running(points, p => p.Spent)) };
         }
 
-        return result;
+        var profit = Running(points, p => p.CraftedProfit);
+        return new() { (Last(profit) < 0 ? ChartTone.Loss : ChartTone.Gain, profit) };
     }
 
-    private static ChartRect Bar(float x, float width, float zeroY, float valueY) =>
-        new(x, Math.Min(zeroY, valueY), width, Math.Abs(zeroY - valueY));
+    private static long[] Running(IReadOnlyList<BalancePoint> points, Func<BalancePoint, long> figure)
+    {
+        var totals = new long[points.Count];
+        var sum = 0L;
+        for (var i = 0; i < points.Count; i++)
+        {
+            sum = Saturating.Add(sum, figure(points[i]));
+            totals[i] = sum;
+        }
+
+        return totals;
+    }
+
+    private static long Last(long[] totals) => totals.Length == 0 ? 0 : totals[^1];
+
+    private List<ChartLine> BuildLines(List<(ChartTone Tone, long[] Totals)> lines) =>
+        lines.Select(l => BuildLine(l.Tone, l.Totals)).ToList();
+
+    // Zero at the left edge, then one corner per bucket at its slot centre; the shading is built segment by segment.
+    private ChartLine BuildLine(ChartTone tone, long[] totals)
+    {
+        var corners = new List<ChartVertex>(totals.Length + 1);
+        var shading = new List<IReadOnlyList<ChartVertex>>(totals.Length);
+        var zero = ValueToY(0);
+        var previous = 0L;
+        for (var i = 0; i < totals.Length; i++)
+        {
+            if (i == 0)
+            {
+                corners.Add(new ChartVertex(0f, zero));
+            }
+
+            var a = corners[^1];
+            var b = new ChartVertex(IndexToX(i), ValueToY(totals[i]));
+            corners.Add(b);
+            Shade(shading, a, b, previous, totals[i], zero);
+            previous = totals[i];
+        }
+
+        return new ChartLine(tone, Last(totals), corners, shading);
+    }
+
+    // A segment from one side of zero to the other is cut where it meets zero, so no polygon crosses itself.
+    private static void Shade(List<IReadOnlyList<ChartVertex>> shading, ChartVertex a, ChartVertex b, long from, long to, float zero)
+    {
+        if ((from > 0 && to < 0) || (from < 0 && to > 0))
+        {
+            var t = from / ((double)from - to);
+            var cross = new ChartVertex((float)(a.X + (t * (b.X - a.X))), zero);
+            Shade(shading, a, cross, from, 0, zero);
+            Shade(shading, cross, b, 0, to, zero);
+            return;
+        }
+
+        if (from == 0 && to == 0)
+        {
+            return;
+        }
+
+        var aZero = new ChartVertex(a.X, zero);
+        var bZero = new ChartVertex(b.X, zero);
+
+        // Clockwise on screen: the line is the top edge above zero and the bottom edge below it. An end that is on zero
+        // gives the same corner twice, which leaves a triangle.
+        var corners = from > 0 || to > 0 ? new[] { a, b, bZero, aZero } : new[] { aZero, bZero, b, a };
+        shading.Add(corners.Distinct().ToArray());
+    }
 }

@@ -23,19 +23,19 @@ public static class GilTrackerTips
 
     /// <summary>The Bucket combo.</summary>
     public const string Bucket =
-        "How much time each bar or point on the chart covers. Short ranges offer small steps and long ranges bigger ones.";
+        "How much time each point on the chart covers. Short ranges offer small steps and long ranges bigger ones.";
 
     /// <summary>The Hour bucket choice.</summary>
-    public const string BucketHour = "Each bar or point covers one hour.";
+    public const string BucketHour = "Each point covers one hour.";
 
     /// <summary>The Day bucket choice.</summary>
-    public const string BucketDay = "Each bar or point covers one calendar day.";
+    public const string BucketDay = "Each point covers one calendar day.";
 
     /// <summary>The Week bucket choice.</summary>
-    public const string BucketWeek = "Each bar or point covers one week, starting on Monday.";
+    public const string BucketWeek = "Each point covers one week, starting on Monday.";
 
     /// <summary>The Month bucket choice.</summary>
-    public const string BucketMonth = "Each bar or point covers one calendar month.";
+    public const string BucketMonth = "Each point covers one calendar month.";
 
     /// <summary>The View combo.</summary>
     public const string View =
@@ -43,13 +43,13 @@ public static class GilTrackerTips
 
     /// <summary>The Balance view choice.</summary>
     public const string ViewBalance =
-        "Your gil, with your retainers' gil when it is known, at the end of each bar or point. The retainers' past comes from your ledger.";
+        "Your gil, with your retainers' gil when it is known, as it stood at the end of each point's time. The retainers' past comes from your ledger.";
 
     /// <summary>The Made vs spent view choice.</summary>
-    public const string ViewMadeVsSpent = "The gil that came in and the gil that went out in each bar, side by side.";
+    public const string ViewMadeVsSpent = "Running totals of the gil that came in (Made) and went out (Spent), added up from the start of the range. Hover for one point's own figures.";
 
     /// <summary>The Crafted profit view choice.</summary>
-    public const string ViewCraftedProfit = "Profit on crafted items sold in each bucket: sale price after tax, minus what the materials cost you. Unsold crafts and unpriced materials are left out.";
+    public const string ViewCraftedProfit = "Running total of profit on crafted items sold in each bucket: sale price after tax, minus material cost. Unsold crafts and unpriced materials are left out.";
 
     /// <summary>The chart's title and legend when the balance includes the retainers' gil.</summary>
     public const string ChartTotalGil =
