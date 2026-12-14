@@ -107,6 +107,9 @@ public sealed class SettingsWindow : Window
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new System.Numerics.Vector2(360, 300), MaximumSize = new System.Numerics.Vector2(4000, 4000) };
     }
 
+    /// <summary>Forgets a pending "Confirm delete", so reopening the window needs both clicks again.</summary>
+    public override void OnClose() => _themeDeleteArmed = string.Empty;
+
     /// <summary>Pushes the ledger style before the window begins, so the title bar is themed too.</summary>
     public override void PreDraw()
     {
@@ -475,7 +478,9 @@ public sealed class SettingsWindow : Window
             var saved = _themes.Save(name, stored);
             _themeNote = saved ? ThemeLibraryText.Saved : ThemeLibraryText.SaveFailed;
             _themeChosen = saved ? name : _themeChosen;
-            _themeNamesAt = long.MinValue;
+            _themeDeleteArmed = string.Empty;
+            // Read again now: the list below is drawn this frame, and without the new name it would move the choice off it.
+            _themeNames = _themes.Names();
         }
 
         ImGui.EndDisabled();

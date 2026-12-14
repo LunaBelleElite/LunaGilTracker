@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.0.1 - 2026-12-14
+
+- Fixed: after saving a new theme under "My themes", the list could jump to the first theme, so Load or Delete hit the wrong one. It now stays on the one you saved.
+- Fixed: "Confirm delete" could stay waiting after you saved or closed the window, so a single click later deleted the theme. It now asks for both clicks again.
+
 ## 1.6.0.0 - 2026-12-14
 
 - New: point at a sale or purchase of several items, in Recent entries or the ledger's Entries tab, to see every item, one per line. Very long lists split into two columns.
