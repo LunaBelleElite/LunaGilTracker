@@ -19,7 +19,7 @@ public static class GilTrackerTips
     public const string RangeYear = "Shows the last 365 days. With less history than that, the chart starts at your first record and fills to the right.";
 
     /// <summary>The All time range button.</summary>
-    public const string RangeAllTime = "Shows everything recorded for this character, from its first entry or balance reading until now.";
+    public const string RangeAllTime = "Shows everything recorded for this character, from the first entry or gil amount saved until now.";
 
     /// <summary>The Bucket combo.</summary>
     public const string Bucket =
@@ -49,7 +49,7 @@ public static class GilTrackerTips
     public const string ViewMadeVsSpent = "Running totals of the gil that came in (Made) and went out (Spent), added up from the start of the range. Hover for one point's own figures.";
 
     /// <summary>The Crafted profit view choice.</summary>
-    public const string ViewCraftedProfit = "Running total of profit on crafted items sold in each bucket: sale price after tax, minus material cost. Unsold crafts and unpriced materials are left out.";
+    public const string ViewCraftedProfit = "Running total of profit on crafted items sold: sale price after tax, minus material cost. Unsold crafts and unpriced materials are left out.";
 
     /// <summary>The chart's title and legend when the balance includes the retainers' gil.</summary>
     public const string ChartTotalGil =
@@ -97,7 +97,7 @@ public static class GilTrackerTips
 
     /// <summary>The caption shown under the chart when the series is relative.</summary>
     public const string RelativeCaption =
-        "Until your gil is recorded, the chart shows net gain or loss since tracking began. Then it shows your real balance.";
+        "Until your gil is recorded, the chart shows how much you gained or lost since tracking began. After that it shows your real gil.";
 
     /// <summary>The Ledger button on the front page; the plugin shows it as the button's hover text.</summary>
     public const string LedgerButton = "Opens the ledger window, or closes it if it is already open.";

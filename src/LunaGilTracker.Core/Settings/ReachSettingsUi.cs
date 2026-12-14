@@ -18,7 +18,7 @@ public static class ReachSettingsUi
     /// <summary>Tooltip of the all-data-centers radio.</summary>
     // 2026-12-12 (v0.6.1): was "Your region, the other of North America or Europe, and Materia (Oceania). Needs Data Center Travel."
     // (wrong for a Japan home world, which reaches Materia only, and for an Oceania one, which reaches nothing more).
-    public const string CrossDataCenterTip = "Your region plus the data centers Data Center Travel reaches from yours: North America and Europe reach each other and Materia, Japan reaches Materia.";
+    public const string CrossDataCenterTip = "Your region, plus where Data Center Travel can take you: North America and Europe reach each other and Materia; Japan reaches Materia.";
 
     /// <summary>The radio label for a reach kind.</summary>
     /// <param name="kind">The reach kind.</param>

@@ -100,10 +100,13 @@ public static class SaleTrendGraph
         ImGui.BeginTooltip();
         try
         {
+            ImGui.PushTextWrapPos(ImGui.GetFontSize() * 24f);
             foreach (var text in SaleTrendChart.HoverLines(layout.Points[index], today))
             {
                 ImGui.TextUnformatted(text);
             }
+
+            ImGui.PopTextWrapPos();
         }
         finally
         {

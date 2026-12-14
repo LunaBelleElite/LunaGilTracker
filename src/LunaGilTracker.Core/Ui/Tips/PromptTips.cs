@@ -10,5 +10,5 @@ public static class PromptTips
     public const string CancelSend = "Sends nothing and ends this check. You can change the limit in settings, then press Check prices again.";
 
     /// <summary>The muted line shown when the price list could not be refreshed.</summary>
-    public const string RefreshFailed = "The list could not be refreshed, so it may be out of date. The plugin tries again soon. The first failure is in the log.";
+    public const string RefreshFailed = "The list could not be refreshed and may be out of date. The plugin will try again soon. Details of the first failure are in the plugin log.";
 }

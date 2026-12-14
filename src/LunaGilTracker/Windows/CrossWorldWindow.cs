@@ -269,20 +269,21 @@ public sealed class CrossWorldWindow : Window
         {
             ImGui.TableNextColumn();
             ImGui.TextColored(GreyColor, r.StatusText);
+            Tip.Last(PriceTips.NoDataStatus);
             return;
         }
 
         ImGui.TableNextColumn();
-        ImGui.TextUnformatted(r.NoListings ? "no listings" : UiText.GilText(r.LowestListing) + AgeSuffix(r.ListingAge));
+        CellText(r.NoListings ? "no listings" : UiText.GilText(r.LowestListing) + AgeSuffix(r.ListingAge));
         ImGui.TableNextColumn();
-        ImGui.TextUnformatted(LastSaleText(r.LastSalePrice, r.LastSaleLocal));
+        CellText(LastSaleText(r.LastSalePrice, r.LastSaleLocal));
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(UiText.GilText(r.Median));
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(PerDay(r.SalesPerDay));
         ImGui.TableNextColumn();
         var cover = r.CoverageText.Length == 0 ? "no sales stored" : r.CoverageText;
-        ImGui.TextUnformatted(cover + ", data " + UiText.AgoText(r.DataAge));
+        CellText(cover + ", data " + UiText.AgoText(r.DataAge));
     }
 
     private void DrawAllRow(CrossWorldAllRow a)
@@ -292,11 +293,11 @@ public sealed class CrossWorldWindow : Window
         ImGui.TextUnformatted("All worlds");
         Tip.Last(PriceTips.AllWorldsRow);
         ImGui.TableNextColumn();
-        ImGui.TextUnformatted(a.LowestListing is null
+        CellText(a.LowestListing is null
             ? "-"
             : UiText.GilText(a.LowestListing) + " on " + a.LowestListingWorld);
         ImGui.TableNextColumn();
-        ImGui.TextUnformatted(a.NewestSalePrice is null
+        CellText(a.NewestSalePrice is null
             ? "-"
             : LastSaleText(a.NewestSalePrice, a.NewestSaleLocal) + " on " + a.NewestSaleWorld);
         ImGui.TableNextColumn();
@@ -305,6 +306,17 @@ public sealed class CrossWorldWindow : Window
         ImGui.TextUnformatted(PerDay(a.CombinedSalesPerDay));
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(string.Empty);
+    }
+
+    // A cell that says in full, on hover, a text too wide for its column.
+    private static void CellText(string text)
+    {
+        var cut = ImGui.CalcTextSize(text).X > ImGui.GetContentRegionAvail().X;
+        ImGui.TextUnformatted(text);
+        if (cut && ImGui.IsItemHovered())
+        {
+            Tip.Show(text);
+        }
     }
 
     private void DrawTrend(TrendResult trend)
@@ -331,14 +343,16 @@ public sealed class CrossWorldWindow : Window
         }
 
         ImGui.TextUnformatted(trend.SummaryText);
+        Tip.Last(PriceTips.TrendSummary);
         var medianText = "Median over the period: " + UiText.GilText(trend.PeriodMedian);
         ImGui.TextUnformatted(trend.MedianNote is null ? medianText : medianText + " " + trend.MedianNote);
+        Tip.Last(PriceTips.PeriodMedian);
 
         if (_plot.Length >= 2)
         {
             ImGui.PlotLines("##lgt-cw-plot", _plot, 0, string.Empty, float.MaxValue, float.MaxValue, new Vector2(0, 90 * ImGuiHelpers.GlobalScale));
-            Tip.Last(PriceTips.Plot);
             ImGui.TextDisabled("Daily medians, oldest on the left.");
+            Tip.Last(PriceTips.Plot);
         }
 
         DrawDays(trend);
@@ -416,7 +430,7 @@ public sealed class CrossWorldWindow : Window
                 ImGui.TextUnformatted(date);
                 if (ImGui.IsItemHovered())
                 {
-                    Tip.Show(d.SpanText);
+                    Tip.Show(d.SpanText + (d.IsLowest ? "\n" + PriceTips.LowestRow : d.IsHighest ? "\n" + PriceTips.HighestRow : string.Empty));
                 }
 
                 ImGui.TableNextColumn();

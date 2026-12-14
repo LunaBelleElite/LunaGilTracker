@@ -99,9 +99,8 @@ public static class LedgerChart
         }
 
         // X labels, thinned so they never touch.
-        foreach (var i in layout.LabelIndices())
+        foreach (var (i, text) in layout.XLabels(series.Axis, zone))
         {
-            var text = ChartLayout.AxisText(series.Axis[i], zone);
             var tw = ImGui.CalcTextSize(text).X;
             var x = Math.Clamp(plotMin.X + layout.IndexToX(i) - (tw / 2f), origin.X, origin.X + size.X - tw);
             dl.AddText(new Vector2(x, plotMax.Y + (2f * s)), theme.TextMuted, text);

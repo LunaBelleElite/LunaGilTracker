@@ -33,7 +33,7 @@ public static class RetainerTips
     public const string RetainerRowHint = "Right-click for the option to forget this retainer.";
 
     /// <summary>The "Forget this retainer" item of a retainer row's right-click menu.</summary>
-    public const string ForgetRetainer = "Takes it out of the list and Total wealth, after a yes. Ledger entries stay. It comes back if seen again. Needs the logged-in character's ledger shown.";
+    public const string ForgetRetainer = "Asks first, then removes it from the list and Total wealth. Ledger entries stay. It comes back if seen again. Needs your logged-in character's ledger shown.";
 
     /// <summary>The Forget button that confirms forgetting a retainer.</summary>
     public const string ForgetRetainerConfirm = "Removes the stored record now. This cannot be undone, but opening the retainer again adds it back.";
@@ -42,11 +42,14 @@ public static class RetainerTips
     public const string ForgetRetainerCancel = "Closes this question. Nothing is removed.";
 
     /// <summary>The total wealth line on the front page, when at least one retainer's gil is known.</summary>
-    public const string TotalWealth = "Your gil plus each retainer's gil when last closed. Approximate: gil moved to or from a retainer can be counted twice or missed until the visit gap passes.";
+    public const string TotalWealth = "Your gil plus each retainer's gil when last closed. Approximate: gil just moved to or from a retainer may be counted twice or missed until the visit ends.";
 
     /// <summary>The total wealth line on the front page, when no retainer's gil is known yet.</summary>
     public const string TotalWealthNoRetainer = "No retainer's gil has been seen yet, so this is only your own gil. Once the plugin has looked at a retainer, its gil is added here.";
 
     /// <summary>The total wealth line on the front page, when retainers have been seen but none has a readable gil yet.</summary>
     public const string TotalWealthGilNotRead = "The plugin has seen a retainer but could not read its gil yet, so this is only your own gil. Gil is read while a retainer is open.";
+
+    /// <summary>The Listings cell of the total row.</summary>
+    public const string TotalListings = "Market slots in use, added up over the retainers in the list.";
 }

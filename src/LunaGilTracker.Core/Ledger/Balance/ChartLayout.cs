@@ -247,6 +247,43 @@ public sealed class ChartLayout
         return index < _points ? index : -1;
     }
 
+    /// <summary>
+    /// The x labels and the slots they sit under. An hourly axis longer than two days is labelled by day, at each local
+    /// midnight; every other axis labels evenly spaced slots with <see cref="AxisText(BucketSpan, TimeZoneInfo)"/>.
+    /// </summary>
+    /// <param name="axis">The series axis this layout was made for.</param>
+    /// <param name="zone">The zone to show times in.</param>
+    /// <returns>Slot index and text, left to right.</returns>
+    public IReadOnlyList<(int Index, string Text)> XLabels(IReadOnlyList<BucketSpan> axis, TimeZoneInfo zone)
+    {
+        var byDay = axis.Count > 0 && axis[0].End - axis[0].Start <= TimeSpan.FromMinutes(90)
+            && axis[^1].End - axis[0].Start > TimeSpan.FromHours(48);
+        if (!byDay)
+        {
+            // Month labels over more than one year name the year, or two different months would read alike.
+            var years = axis.Count > 0 && axis[0].End - axis[0].Start > TimeSpan.FromDays(8)
+                && TimeZoneInfo.ConvertTime(axis[0].Start, zone).Year != TimeZoneInfo.ConvertTime(axis[^1].Start, zone).Year;
+            return LabelIndices().Where(i => i < axis.Count)
+                .Select(i => (i, years
+                    ? TimeZoneInfo.ConvertTime(axis[i].Start, zone).ToString("MMM \\'yy", CultureInfo.InvariantCulture)
+                    : AxisText(axis[i], zone)))
+                .ToArray();
+        }
+
+        var result = new List<(int Index, string Text)>();
+        for (var i = 0; i < axis.Count; i++)
+        {
+            var local = TimeZoneInfo.ConvertTime(axis[i].Start, zone);
+            var newDay = i == 0 ? local.Hour == 0 : local.Date != TimeZoneInfo.ConvertTime(axis[i - 1].Start, zone).Date;
+            if (newDay && (result.Count == 0 || IndexToX(i) - IndexToX(result[^1].Index) >= LabelSpacing - 0.001f))
+            {
+                result.Add((i, local.ToString("MMM d", CultureInfo.InvariantCulture)));
+            }
+        }
+
+        return result;
+    }
+
     /// <summary>The slots that get an x label: the first, then every few so labels stay at least 60 pixels apart.</summary>
     /// <returns>Ascending slot indices; empty when there are no slots.</returns>
     public IReadOnlyList<int> LabelIndices()
@@ -373,7 +410,7 @@ public sealed class ChartLayout
 
         if (view == GilViewKind.Balance)
         {
-            lines.Add((includesRetainers ? "Closing total: " : "Closing balance: ") + (point.HasBalance ? Gil(point.Closing) : "not recorded yet"));
+            lines.Add((includesRetainers ? "Total at end: " : "Gil at end: ") + (point.HasBalance ? Gil(point.Closing) : "not recorded yet"));
         }
 
         lines.Add("Made: " + Gil(point.Made));

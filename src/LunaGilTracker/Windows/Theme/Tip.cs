@@ -1,4 +1,5 @@
 using Dalamud.Bindings.ImGui;
+using LunaGilTracker.Core.Ui;
 
 namespace LunaGilTracker.Windows.Theme;
 
@@ -39,5 +40,48 @@ internal static class Tip
         ImGui.TextUnformatted(text);
         ImGui.PopTextWrapPos();
         ImGui.EndTooltip();
+    }
+
+    /// <summary>
+    /// Shows the item list of a grouped entry in one tooltip. Each column wraps at the same width as <see cref="Show"/>.
+    /// </summary>
+    /// <param name="popup">The heading, count and item lines.</param>
+    /// <param name="after">Text below the list, or null for none.</param>
+    public static void Items(ItemPopup popup, string? after)
+    {
+        var width = ImGui.GetFontSize() * WrapEms;
+        ImGui.BeginTooltip();
+        ImGui.PushTextWrapPos(width);
+        ImGui.TextUnformatted(popup.Heading);
+        ImGui.TextUnformatted(popup.Count);
+        ImGui.PopTextWrapPos();
+        Column(popup.Left, width);
+        if (popup.Right.Count > 0)
+        {
+            ImGui.SameLine(0f, ImGui.GetFontSize() * 2f);
+            Column(popup.Right, width);
+        }
+
+        if (!string.IsNullOrWhiteSpace(after))
+        {
+            ImGui.PushTextWrapPos(width);
+            ImGui.TextUnformatted(after);
+            ImGui.PopTextWrapPos();
+        }
+
+        ImGui.EndTooltip();
+    }
+
+    private static void Column(IReadOnlyList<string> lines, float width)
+    {
+        ImGui.BeginGroup();
+        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + width);
+        foreach (var line in lines)
+        {
+            ImGui.TextUnformatted(line);
+        }
+
+        ImGui.PopTextWrapPos();
+        ImGui.EndGroup();
     }
 }

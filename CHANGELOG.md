@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.6.0.0 - 2026-12-14
+
+- New: point at a sale or purchase of several items, in Recent entries or the ledger's Entries tab, to see every item, one per line. Very long lists split into two columns.
+- Many tooltips are reworded in plainer language, and some that were wrong are corrected.
+- More things explain themselves when you point at them: the ~ marks, "at least" and "at most" figures, text that's cut off or greyed, and the across-worlds trend.
+- You can now hide the "#" column on the ledger's Entries tab, like any other column. At least one column always stays on screen.
+- The "Columns" button now says "Show columns" and how many are showing. It gets an outline when some are hidden.
+- The "Audit: ... intervals balanced" line is gone from the ledger window. The check itself still runs for the diagnostic report.
+- Fixed: on light themes such as Parchment and Burgundy leather, table headings, tabs and the title bar are readable now.
+- New: "My themes" in Settings, under Appearance. Save your colours by name, then load or delete them later. They're small text files in a themes folder, so resetting your settings keeps them.
+- New: on the ledger window, point at text that's cut off to read all of it.
+- Fixed: the gil graphs could look different depending on which range you'd viewed before. Each range now starts the same way every time.
+- Fixed: the dates under the graphs are clearer for a week by the hour, and for months from two different years.
+- The lines in every table are stronger, so it's easier to tell the columns apart.
+- "General pot" on the Crafted profit tab is now "Other trading".
+- On the gil graph, "Closing balance" is now "Gil at end".
+- Fixed: some popups didn't wrap or showed two at once, and a few messages were missing capitals or full stops.
+
 ## 1.5.0.0 - 2026-12-13
 
 - New: a "Hide ~ on totals" box on the ledger window, next to "Show deleted". Tick it to take the ~ off the By item and By day totals. Single entries keep theirs, and pointing at a total still tells you how many inferred entries it holds.

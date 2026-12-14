@@ -155,7 +155,7 @@ public static class WatchRows
             UiText.AgoText(since),
             st?.LastChecked,
             failed,
-            failed ? UiText.FailureReason(st!.LastFailure!.Value, st.HttpStatus) : null,
+            failed ? UiText.FailureReason(st!.LastFailure!.Value, st.HttpStatus) + "." : null,
             pastSales?.Note,
             pastSales?.Tooltip,
             UiText.LastSaleText(figures?.LastPrice, figures?.LastAt, now),

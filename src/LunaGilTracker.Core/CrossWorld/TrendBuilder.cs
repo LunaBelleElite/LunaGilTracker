@@ -191,7 +191,7 @@ public static class TrendBuilder
         const string f = "yyyy-MM-dd HH:mm";
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"UTC day {day:yyyy-MM-dd}, your {from.ToString(f, CultureInfo.InvariantCulture)} to {to.ToString(f, CultureInfo.InvariantCulture)}");
+            $"World clock (UTC) day {day:yyyy-MM-dd}. In your time: {from.ToString(f, CultureInfo.InvariantCulture)} to {to.ToString(f, CultureInfo.InvariantCulture)}.");
     }
 
     private static string SourceText(SaleDaySource? source) => source switch

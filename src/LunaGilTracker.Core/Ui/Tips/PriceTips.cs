@@ -53,15 +53,15 @@ public static class PriceTips
 
     /// <summary>The Current lowest column header.</summary>
     public const string HeaderCurrent =
-        "Lowest price per unit when last looked up, or a dash. Says if seen in game. NQ/HQ rows show the cheaper quality, skipping a stale one if the other is fresh.";
+        "Cheapest price per item at the last check, or a dash. Says if seen in game. NQ/HQ rows show the cheaper one, skipping an old price if the other is recent.";
 
     /// <summary>The Typical column header.</summary>
     public const string HeaderTypical =
-        "The shown quality's usual price: the middle of daily prices over the days set in settings, not today. Dash: too few days, or no price to compare.";
+        "The typical price for the quality shown: the middle of daily prices over the days set in settings, not today. Dash: too few days, or no price to compare.";
 
     /// <summary>The Flag column header.</summary>
     public const string HeaderFlag =
-        "Says On sale when the lowest price is at or below your target, or far enough below the usual price (set in settings). Hover a flag for the reasons.";
+        "Says On sale when the lowest price is at or below your target, or far enough below the typical price (set in settings). Hover a flag for the reasons.";
 
     /// <summary>The Data age column header.</summary>
     public const string HeaderDataAge =
@@ -73,11 +73,11 @@ public static class PriceTips
 
     /// <summary>The Last sale column header of the watch list.</summary>
     public const string HeaderLastSale = 
-        "The newest stored sale on the item's world: price per unit in gil, and how long ago. A dash: none on file, or the entry does not watch one world.";
+        "The newest stored sale on the item's world: gil each and how long ago. A dash: no sale stored, or the item is not watched on just one world.";
 
     /// <summary>The Sales/day column header of the watch list.</summary>
     public const string HeaderSalesPerDay = 
-        "Sales a day (not units), last 30 full days, or just those downloaded. NQ/HQ adds both. A dash: nothing downloaded, or not one world. Can read low if cut short.";
+        "Sales a day (not items), over the last 30 full days or the days downloaded. NQ/HQ adds both. A dash: no data, or not one world. Can read low if cut short.";
 
     /// <summary>The Check now row menu entry.</summary>
     public const string MenuCheckNow =
@@ -213,5 +213,23 @@ public static class PriceTips
 
     /// <summary>The Source column header of the days table.</summary>
     public const string DaySource =
-        "Where the day's figures came from: full (every sale), summary (a daily market summary) or rollup (an old day kept as one entry). Partial: the day is not over.";
+        "Source: full (each sale), summary (daily totals), rollup (old day, shortened) or mixed. Partial: figures were taken before the day ended.";
+
+    /// <summary>The lowest and highest day line of the across-worlds trend.</summary>
+    public const string TrendSummary = "The days with the lowest and highest middle sale price in the chosen period.";
+
+    /// <summary>The median line of the across-worlds trend.</summary>
+    public const string PeriodMedian = "The middle of the daily middle prices over the chosen period. For all worlds combined it is only approximate.";
+
+    /// <summary>Added to the date of a green row.</summary>
+    public const string LowestRow = "Green row: the day with the lowest middle price in this period.";
+
+    /// <summary>Added to the date of an orange row.</summary>
+    public const string HighestRow = "Orange row: the day with the highest middle price in this period.";
+
+    /// <summary>The greyed status of a world with nothing to show.</summary>
+    public const string NoDataStatus = "This world has no prices to show yet, or the market data service does not list it.";
+
+    /// <summary>A dimmed data age cell.</summary>
+    public const string StaleCell = "This price data is older than the stale limit in settings, so check prices again.";
 }

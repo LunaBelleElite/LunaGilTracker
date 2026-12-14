@@ -12,7 +12,7 @@ public static class DialogTips
     public const string HistoryDaysShown = "How many past days to show below, from 1 to 3650. The Past sales graph and table show today on top of them.";
 
     /// <summary>A current / typical / data age line.</summary>
-    public const string HistoryFlagLine = "Current is the lowest price listed at the last check. Typical is the middle of recent days' prices, not counting today. Data age is how old that check is.";
+    public const string HistoryFlagLine = "Current: lowest price at the last check. Typical: the middle of recent days' prices, not today. Data age: how old the price data is.";
 
     /// <summary>The "newest stored price captured" line.</summary>
     public const string HistoryCaptured = "When the price the list shows for this entry was stored. Opening this window fetches nothing.";
@@ -27,7 +27,7 @@ public static class DialogTips
     public const string HistoryColMin = "The lowest listing price seen on that day, in gil.";
 
     /// <summary>Median column.</summary>
-    public const string HistoryColMedian = "The middle of that day's lowest prices, in gil, taken at each check. One odd listing moves it far less than Min or Max.";
+    public const string HistoryColMedian = "The middle of the lowest prices seen at each check that day, in gil. One odd listing changes it much less than it changes Min or Max.";
 
     /// <summary>Max column.</summary>
     public const string HistoryColMax = "The highest listing price seen on that day, in gil.";
@@ -36,7 +36,7 @@ public static class DialogTips
     public const string HistoryColSamples = "How many stored price readings the figures for that day are based on.";
 
     /// <summary>Kind column.</summary>
-    public const string HistoryColKind = "A day shown as full kept its readings one by one. A day shown as rollup had older readings squeezed into one summary.";
+    public const string HistoryColKind = "Full: every price check from that day is kept. Rollup: an older day, shortened to one summary.";
 
     /// <summary>The Past sales tab.</summary>
     public const string TabPastSales = "Sales stored for this item on its world, by day. Stored by Check prices with past sales on, or seen on the market board.";
@@ -83,7 +83,7 @@ public static class DialogTips
     public const string EditorTime = "When it happened, in your computer's local time, as year-month-day hour:minute. Seconds are optional.";
 
     /// <summary>The item search box.</summary>
-    public const string EditorItemSearch = "Type part of an item name, or an item id number, then click a match that appears below.";
+    public const string EditorItemSearch = "Type part of an item name, or an item ID number, then click a match that appears below.";
 
     /// <summary>The clear item button.</summary>
     public const string EditorClearItem = "Forget the chosen item so you can pick a different one.";
@@ -155,7 +155,7 @@ public static class DialogTips
     public const string EditorColGil = "The gil change in this version. Positive is gil in, negative is gil out.";
 
     /// <summary>Written by column.</summary>
-    public const string EditorColWrittenBy = "Who saved this version: the plugin automatically, or you by hand. A ~ means the amount was worked out indirectly, not confirmed.";
+    public const string EditorColWrittenBy = "Who saved this version: the plugin automatically, or you by hand. A ~ means the amount was worked out, not confirmed by the game.";
 
     /// <summary>Reason column.</summary>
     public const string EditorColReason = "The reason given for this version, if there was one.";
@@ -183,7 +183,7 @@ public static class DialogTips
     public const string MergeConflicts = "Entries the target already holds in a different version. They are skipped and nothing is overwritten.";
 
     /// <summary>The months line.</summary>
-    public const string MergeMonths = "The months of the target ledger that will gain entries. Months follow UTC (world clock time) dates.";
+    public const string MergeMonths = "Which months of the receiving ledger will get entries. Months are counted by world clock time (UTC).";
 
     /// <summary>The gil made line.</summary>
     public const string MergeGilMade = "Total gil coming in from the entries that will be copied.";
@@ -209,7 +209,7 @@ public static class DialogTips
     public const string EditorKindBought = "Gil you spent buying an item.";
 
     /// <summary>The Sold option of the What happened picker.</summary>
-    public const string EditorKindSold = "Gil you got from selling an item.";
+    public const string EditorKindSold = "Gil you made from selling an item.";
 
     /// <summary>The Gil change option of the What happened picker.</summary>
     public const string EditorKindGilChange = "Gil that moved with no item, such as a reward, a repair or a teleport.";
@@ -230,7 +230,7 @@ public static class DialogTips
     public const string EditorLabelRepair = "Gil spent on repairs.";
 
     /// <summary>The Vendor option of the Label picker.</summary>
-    public const string EditorLabelVendor = "Gil spent at, or earned from, an NPC shop.";
+    public const string EditorLabelVendor = "Gil spent at, or made from, an NPC shop.";
 
     /// <summary>The Reward option of the Label picker.</summary>
     public const string EditorLabelReward = "Gil given to you as a reward.";

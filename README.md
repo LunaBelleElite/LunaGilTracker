@@ -59,9 +59,19 @@ retainer sales, including what your crafted items earned after materials. You ca
 fix or add entries and export to CSV.
 
 The game doesn't always say why your gil changed, so some entries are marked as
-probable and some are left for you to look at. Retainers are read when you open
-them. If you dismiss one, right-click it on the Retainers tab and choose Forget,
-so its gil stops counting. Earlier points on the gil graph can drop too.
+probable, and gil it can't explain shows up as an untracked change. Retainers are
+read when you open them. If you dismiss one, right-click it on the Retainers tab
+and choose Forget, so its gil stops counting. Earlier points on the gil graph can
+drop too.
+
+In the ledger you pick which columns show. Point at a sale of several items, or
+at text that's cut off, to read all of it.
+
+## Colour it your way
+
+There are six colour themes, and you can change any colour. In `/lgt config`,
+under **Appearance**, save your own by name and load it again after a settings
+reset.
 
 ## What it won't do
 

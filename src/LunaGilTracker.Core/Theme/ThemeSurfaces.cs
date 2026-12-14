@@ -31,6 +31,26 @@ public static class ThemeSurfaces
         return Contrast(theme.Text, raised) >= MinTextContrast ? raised : body;
     }
 
+    /// <summary>True when the theme is dark text on a light panel.</summary>
+    /// <param name="theme">The theme.</param>
+    /// <returns>Whether it is a light theme.</returns>
+    public static bool IsLight(LedgerTheme theme) => Luminance(theme.Text) < Luminance(theme.Panel);
+
+    /// <summary>Behind table headings, unselected tabs and the title bar.</summary>
+    /// <param name="theme">The theme.</param>
+    /// <returns>The packed colour.</returns>
+    public static uint BandColour(LedgerTheme theme) => ReadableFill(theme, theme.HeaderBg, 0.3);
+
+    /// <summary>Behind the selected tab.</summary>
+    /// <param name="theme">The theme.</param>
+    /// <returns>The packed colour.</returns>
+    public static uint SelectedTabColour(LedgerTheme theme) => ReadableFill(theme, theme.Selection, 0.5);
+
+    /// <summary>Behind a hovered tab.</summary>
+    /// <param name="theme">The theme.</param>
+    /// <returns>The packed colour.</returns>
+    public static uint HoveredTabColour(LedgerTheme theme) => ReadableFill(theme, theme.Accent, 0.4);
+
     /// <summary>The WCAG contrast ratio between two colours.</summary>
     /// <param name="a">The first packed colour.</param>
     /// <param name="b">The second packed colour.</param>
@@ -40,6 +60,39 @@ public static class ThemeSurfaces
         var la = Luminance(a);
         var lb = Luminance(b);
         return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+    }
+
+    // Labels on these fills are drawn in the body text colour. On a light theme a fill too dark for that is paled towards the
+    // panel until it can be read; a dark theme keeps its own colours.
+    private static uint ReadableFill(LedgerTheme theme, uint colour, double strength)
+    {
+        if (!IsLight(theme) || Contrast(theme.Text, colour) >= MinTextContrast)
+        {
+            return colour;
+        }
+
+        for (var share = strength; share > 0; share -= 0.05)
+        {
+            var pale = Blend(theme.Panel, colour, share);
+            if (Contrast(theme.Text, pale) >= MinTextContrast)
+            {
+                return pale;
+            }
+        }
+
+        return theme.Panel;
+    }
+
+    private static uint Blend(uint from, uint to, double share)
+    {
+        uint Part(int shift)
+        {
+            var a = (int)((from >> shift) & 0xFF);
+            var b = (int)((to >> shift) & 0xFF);
+            return (uint)Math.Round(a + ((b - a) * share), MidpointRounding.AwayFromZero) << shift;
+        }
+
+        return Part(0) | Part(8) | Part(16) | 0xFF000000u;
     }
 
     private static double Luminance(uint abgr) =>

@@ -1,3 +1,4 @@
+using System.Globalization;
 using LunaGilTracker.Core.Ui.Tips;
 
 namespace LunaGilTracker.Core.Ledger.Views;
@@ -5,7 +6,7 @@ namespace LunaGilTracker.Core.Ledger.Views;
 /// <summary>The columns of the Entries table, in table order (the value is the column's index). The names are what is saved.</summary>
 public enum EntryColumn
 {
-    /// <summary>The entry's number; it carries the row selection, so it is never hidden.</summary>
+    /// <summary>The entry's number.</summary>
     Number,
 
     /// <summary>When it happened.</summary>
@@ -133,8 +134,24 @@ public static class EntriesSort
 /// <summary>Which columns the Entries table has, which can be hidden, and how the choice and the sort are saved.</summary>
 public static class EntriesColumns
 {
-    /// <summary>Every column that can be hidden, in table order: all but the number.</summary>
-    public static IReadOnlyList<EntryColumn> Hideable { get; } = Enum.GetValues<EntryColumn>().Where(c => c != EntryColumn.Number).ToArray();
+    /// <summary>Every column that can be hidden, in table order: all of them, as long as one stays shown.</summary>
+    public static IReadOnlyList<EntryColumn> Hideable { get; } = Enum.GetValues<EntryColumn>();
+
+    /// <summary>The first shown column. It carries each row's selection, hover and right-click menu.</summary>
+    /// <param name="hidden">The hidden columns.</param>
+    /// <returns>The column; the number when none would be shown.</returns>
+    public static EntryColumn RowColumn(IReadOnlySet<EntryColumn> hidden) => Hideable.FirstOrDefault(c => !hidden.Contains(c));
+
+    /// <summary>The line above the ticks in the column list.</summary>
+    public const string ListHeading = "Tick the columns to show";
+
+    /// <summary>The text of the button that opens the column list, saying how many columns are shown.</summary>
+    /// <param name="hidden">How many columns are hidden.</param>
+    /// <returns>The text.</returns>
+    public static string ButtonText(int hidden) => hidden <= 0
+        ? "Show columns (all)"
+        : "Show columns (" + (Hideable.Count - hidden).ToString(CultureInfo.InvariantCulture) + " of "
+            + Hideable.Count.ToString(CultureInfo.InvariantCulture) + ")";
 
     /// <summary>The column's heading.</summary>
     /// <param name="column">The column.</param>
@@ -172,20 +189,26 @@ public static class EntriesColumns
     /// <returns>The tooltip.</returns>
     public static string HeaderTip(EntryColumn column) => Tip(column) + " " + LedgerTips.HeaderSortHint;
 
-    /// <summary>The hidden columns named in a saved list. Unknown names and columns that cannot be hidden are ignored.</summary>
+    /// <summary>The hidden columns named in a saved list. Unknown names are ignored, and a list naming every column shows the number.</summary>
     /// <param name="names">The saved names, or null.</param>
     /// <returns>The hidden columns.</returns>
     public static HashSet<EntryColumn> Hidden(IEnumerable<string?>? names)
     {
         var saved = new HashSet<string?>(names ?? Array.Empty<string?>(), StringComparer.Ordinal);
-        return Hideable.Where(c => saved.Contains(c.ToString())).ToHashSet();
+        var hidden = Hideable.Where(c => saved.Contains(c.ToString())).ToHashSet();
+        if (hidden.Count == Hideable.Count)
+        {
+            hidden.Remove(EntryColumn.Number);
+        }
+
+        return hidden;
     }
 
     /// <summary>The names to save for a set of hidden columns, in table order.</summary>
     /// <param name="hidden">The hidden columns.</param>
     /// <returns>A new list of names.</returns>
     public static List<string> Names(IEnumerable<EntryColumn> hidden) =>
-        hidden.Where(c => c != EntryColumn.Number).Distinct().Order().Select(c => c.ToString()).ToList();
+        hidden.Distinct().Order().Select(c => c.ToString()).ToList();
 
     /// <summary>The saved sort. An unknown or hidden column means no sort.</summary>
     /// <param name="name">The saved column name.</param>

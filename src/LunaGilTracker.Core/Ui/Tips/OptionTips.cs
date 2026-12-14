@@ -1,4 +1,5 @@
 using LunaGilTracker.Core.Ledger.Model;
+using LunaGilTracker.Core.Theme;
 
 namespace LunaGilTracker.Core.Ui.Tips;
 
@@ -44,5 +45,30 @@ public static class OptionTips
         GilLabel.Mail => DialogTips.EditorLabelMail,
         GilLabel.Other => DialogTips.EditorLabelOther,
         _ => DialogTips.EditorLabelKeep,
+    };
+
+    /// <summary>What a theme colour paints.</summary>
+    /// <param name="slot">The colour slot.</param>
+    /// <returns>The tip, or null for a slot with none.</returns>
+    public static string? Slot(ThemeSlot slot) => slot switch
+    {
+        ThemeSlot.Page => SettingsTips.ColourPage,
+        ThemeSlot.Panel => SettingsTips.ColourPanel,
+        ThemeSlot.PanelAlt => SettingsTips.ColourPanelAlt,
+        ThemeSlot.Rule => SettingsTips.ColourRule,
+        ThemeSlot.Border => SettingsTips.ColourBorder,
+        ThemeSlot.HeaderBg => SettingsTips.ColourHeaderBg,
+        ThemeSlot.Text => SettingsTips.ColourText,
+        ThemeSlot.TextMuted => SettingsTips.ColourTextMuted,
+        ThemeSlot.HeaderText => SettingsTips.ColourHeaderText,
+        ThemeSlot.Accent => SettingsTips.ColourAccent,
+        ThemeSlot.ButtonHover => SettingsTips.ColourButtonHover,
+        ThemeSlot.ButtonActive => SettingsTips.ColourButtonActive,
+        ThemeSlot.ScrollGrab => SettingsTips.ColourScrollGrab,
+        ThemeSlot.ScrollGrabHover => SettingsTips.ColourScrollGrabHover,
+        ThemeSlot.Selection => SettingsTips.ColourSelection,
+        ThemeSlot.Gain => SettingsTips.ColourGain,
+        ThemeSlot.Loss => SettingsTips.ColourLoss,
+        _ => null,
     };
 }

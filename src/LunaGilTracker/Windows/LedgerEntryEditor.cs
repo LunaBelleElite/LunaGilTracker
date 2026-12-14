@@ -406,7 +406,9 @@ public sealed class LedgerEntryEditor : Window
 
         foreach (var (id, name) in _matches)
         {
-            if (ImGui.Selectable(name + "##m" + id.ToString(CultureInfo.InvariantCulture)))
+            var picked = ImGui.Selectable(name + "##m" + id.ToString(CultureInfo.InvariantCulture));
+            Tip.Last(PriceTips.Match);
+            if (picked)
             {
                 _itemId = id;
                 _matches = Array.Empty<(uint Id, string Name)>();
@@ -763,6 +765,11 @@ public sealed class LedgerEntryEditor : Window
                 ImGui.TextUnformatted(LedgerWindowText.SignedGil(r.GilDelta));
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(LedgerWindowText.Source(r.Source) + (r.Confidence == Confidence.Inferred ? " " + LedgerWindowText.InferredMarker : string.Empty));
+                if (r.Confidence == Confidence.Inferred)
+                {
+                    Tip.Last(LedgerTips.InferredEntry);
+                }
+
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(r.Reason ?? string.Empty);
             }

@@ -616,12 +616,12 @@ public sealed class MainWindow : Window, IDisposable
                 {
                     var total = asked.Count(p => p.ItemId == id);
                     var tooltip = new List<string> { UiText.PastSalesFailedTooltip(failures[0].Kind) };
-                    tooltip.AddRange(truncations);
+                    tooltip.AddRange(truncations.Select(t => t + "."));
                     _pastNotes[id] = new RowPastSales(UiText.PastSalesFailedNote(failures.Count, total), string.Join("\n", tooltip));
                 }
                 else if (truncations.Count > 0)
                 {
-                    _pastNotes[id] = new RowPastSales(truncations[0], string.Join("\n", truncations));
+                    _pastNotes[id] = new RowPastSales(truncations[0], string.Join("\n", truncations.Select(t => t + ".")));
                 }
             }
         }
@@ -783,10 +783,7 @@ public sealed class MainWindow : Window, IDisposable
             changed = true;
         }
 
-        if (ImGui.IsItemHovered())
-        {
-            Tip.Show(ReachSettingsUi.CrossWorldTip);
-        }
+        Tip.Last(ReachSettingsUi.CrossWorldTip);
 
         ImGui.SameLine();
         if (ImGui.RadioButton(ReachSettingsUi.CrossDataCenterLabel, kind == TravelReachKind.CrossDataCenter) && kind != TravelReachKind.CrossDataCenter)
@@ -795,10 +792,7 @@ public sealed class MainWindow : Window, IDisposable
             changed = true;
         }
 
-        if (ImGui.IsItemHovered())
-        {
-            Tip.Show(ReachSettingsUi.CrossDataCenterTip);
-        }
+        Tip.Last(ReachSettingsUi.CrossDataCenterTip);
 
         if (changed)
         {
@@ -976,7 +970,13 @@ public sealed class MainWindow : Window, IDisposable
             label += " - " + row.ScopeText;
         }
 
+        var nameCut = ImGui.CalcTextSize(label).X > ImGui.GetContentRegionAvail().X;
         ImGui.Selectable(label + "##item", false);
+        if (nameCut && ImGui.IsItemHovered())
+        {
+            Tip.Show(label);
+        }
+
         DrawItemMenu(row);
         if (row.LastCheckFailed)
         {
@@ -1002,10 +1002,10 @@ public sealed class MainWindow : Window, IDisposable
         ImGui.TextUnformatted(row.TargetText);
 
         ImGui.TableSetColumnIndex(2);
-        ImGui.TextUnformatted(row.CurrentText);
+        CellText(row.CurrentText, null);
 
         ImGui.TableSetColumnIndex(3);
-        ImGui.TextUnformatted(row.LastSaleText);
+        CellText(row.LastSaleText, null);
 
         ImGui.TableSetColumnIndex(4);
         ImGui.TextUnformatted(row.SalesPerDayText);
@@ -1033,17 +1033,29 @@ public sealed class MainWindow : Window, IDisposable
         }
 
         ImGui.TableSetColumnIndex(7);
-        if (row.IsStale)
-        {
-            ImGui.TextDisabled(row.DataAgeText);
-        }
-        else
-        {
-            ImGui.TextUnformatted(row.DataAgeText);
-        }
+        CellText(row.DataAgeText, row.IsStale ? PriceTips.StaleCell : null);
 
         ImGui.TableSetColumnIndex(8);
         ImGui.TextUnformatted(row.LastCheckedText);
+    }
+
+    // A cell that says in full, on hover, a text too wide for its column; a note below it for a dimmed cell.
+    private static void CellText(string text, string? dimmedNote)
+    {
+        var cut = ImGui.CalcTextSize(text).X > ImGui.GetContentRegionAvail().X;
+        if (dimmedNote is null)
+        {
+            ImGui.TextUnformatted(text);
+        }
+        else
+        {
+            ImGui.TextDisabled(text);
+        }
+
+        if (ImGui.IsItemHovered())
+        {
+            Tip.Show(cut && dimmedNote is not null ? text + "\n" + dimmedNote : cut ? text : dimmedNote);
+        }
     }
 
     private void DrawItemMenu(WatchRow row)

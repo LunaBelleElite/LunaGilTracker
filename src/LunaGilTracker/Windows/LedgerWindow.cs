@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin.Services;
@@ -33,9 +34,6 @@ internal static class LedgerWindowText
     /// <summary>The mark shown next to inferred entries and, unless hidden, in front of totals that include inferred entries.</summary>
     public const string InferredMarker = InferredMark.Text;
 
-    /// <summary>Tooltip for the mark on one inferred entry.</summary>
-    public const string InferredEntryTooltip = "Inferred: worked out from indirect signals, not confirmed by the game. The amount may be approximate.";
-
     /// <summary>Banner shown for a ledger written by a newer version.</summary>
     public const string ReadOnlyBanner = "This ledger was written by a newer LunaGilTracker. It is shown but cannot be changed.";
 
@@ -45,14 +43,8 @@ internal static class LedgerWindowText
     /// <summary>Shown in place of the ledger when building it failed; the build is tried again after a few seconds.</summary>
     public const string BuildFailed = "Could not build this ledger. Try again shortly.";
 
-    /// <summary>Tooltip for <see cref="BuildFailed"/>.</summary>
-    public const string BuildFailedTooltip = "Reading or working out this ledger failed. The window tries again every few seconds by itself, and the reason is in the plugin log.";
-
     /// <summary>Shown when the market has no figure for an entry.</summary>
     public const string NoMarketData = "no market data";
-
-    /// <summary>Tooltip explaining what the market figures are.</summary>
-    public const string MarketTooltip = "Market low (median) that day: the lowest listing seen in each stored snapshot, grouped by UTC day. Not a sale price.";
 
     /// <summary>Shown above the per-day table.</summary>
     public const string DayZoneNote = "Days are calendar days in your own time zone: ";
@@ -62,9 +54,6 @@ internal static class LedgerWindowText
 
     /// <summary>Prefix for a margin worked out from a cost that leaves out unpriced materials.</summary>
     public const string AtMost = "at most ";
-
-    /// <summary>Tooltip for a margin that is only an upper bound.</summary>
-    public const string MarginAtMostTooltip = "At most: this craft has materials with no purchase history, so the cost is only a lower bound and the real margin may be smaller.";
 
     /// <summary>The crafted-profit tab's title.</summary>
     public const string CraftedTab = "Crafted profit";
@@ -84,9 +73,6 @@ internal static class LedgerWindowText
     /// <summary>Label of the custom number-of-days input.</summary>
     public const string CraftedCustomLabel = "last N days";
 
-    /// <summary>Tooltip for the custom number-of-days input.</summary>
-    public const string CraftedCustomTooltip = "Whole local calendar days, today included, from 1 to 36500. It is applied when you press Enter, press Tab or click elsewhere.";
-
     /// <summary>The one-line note stating how sales are matched to crafts.</summary>
     public const string CraftedRuleNote = "Oldest units are sold first; units without a recorded craft or purchase count as unknown origin.";
 
@@ -96,44 +82,17 @@ internal static class LedgerWindowText
     /// <summary>Label of the unknown-origin count.</summary>
     public const string CraftedUnknownLabel = "Unknown origin";
 
-    /// <summary>Tooltip for the unknown-origin count.</summary>
-    public const string CraftedUnknownTooltip = "Units sold with no craft or purchase left in the ledger to account for them (for example sold before tracking started). They count in the general pot and are never treated as crafted.";
-
     /// <summary>Label of the unattributable-sales count.</summary>
     public const string CraftedUnattributableLabel = "Sold together";
 
-    /// <summary>Tooltip for the unattributable-sales count.</summary>
-    public const string CraftedUnattributableTooltip = "Sales of several items at once, whose gil cannot be split per item. They cannot be traced to a craft, so they are left out of crafted profit and count in the general pot.";
-
     /// <summary>Label of the sales-without-gil count.</summary>
     public const string CraftedUnusableLabel = "No gil or amount";
-
-    /// <summary>Tooltip for the sales-without-gil count.</summary>
-    public const string CraftedUnusableTooltip = "Sales recorded without a gil value or a quantity. They use up the oldest units but add no revenue anywhere.";
-
-    /// <summary>Tooltip for the general-pot figures.</summary>
-    public const string CraftedGeneralTooltip = "Everything that is not a sale of a crafted unit: bought and resold units, unknown-origin units and sales of several items. Spend is every purchase in the period, materials included (the crafted cost counts them as cost basis).";
-
-    /// <summary>Tooltip for a crafted figure that is only a bound.</summary>
-    public const string CraftedAtLeastTooltip = "Some materials have no purchase history, so the cost is at least this and the profit at most this.";
 
     /// <summary>The By-item column for the material cost of crafted units sold.</summary>
     public const string ItemCraftedCostHeader = "Material cost of crafted units sold";
 
     /// <summary>The By-item column for the profit after materials.</summary>
     public const string ItemProfitAfterMaterialsHeader = "Profit after materials";
-
-    /// <summary>Tooltip for the two crafted By-item columns.</summary>
-    public const string ItemCraftedTooltip = "Only units that came from your own crafts, oldest units sold first. Profit after materials is what those units fetched minus their material cost. It is the gil figure: gathered materials count as free (see Crafted profit for the value figure).";
-
-    /// <summary>Tooltip for the gil crafted-profit figures.</summary>
-    public const string CraftedGilProfitTooltip = "What you spent in gil; gathered materials count as free.";
-
-    /// <summary>Tooltip for the value crafted-profit figures.</summary>
-    public const string CraftedValueProfitTooltip = "Gathered materials valued at the market price on the day you crafted; materials without market data are left out and the figure is a maximum.";
-
-    /// <summary>Tooltip for the count of materials that could not be valued.</summary>
-    public const string CraftedUnvaluedTooltip = "Gathered or unbought materials with no market data on the day of the craft. They are left out of the value cost, so the value profit is at most what is shown.";
 
     /// <summary>Shown on the Retainers tab when no retainer has been seen.</summary>
     public const string RetainersNone = "No retainer seen yet. Open a retainer once; it appears here shortly after you close it.";
@@ -210,7 +169,7 @@ internal static class LedgerWindowText
 
     /// <summary>The totals block lines: units, revenue, then the gil figures and the value figures, at-least and at-most marked.</summary>
     /// <param name="c">The result.</param>
-    /// <returns>The nine lines; <see cref="CraftedTotalsTooltips"/> holds the tooltip of each.</returns>
+    /// <returns>The nine lines; <c>LedgerTips.CraftedTotalsTooltips</c> holds the tooltip of each.</returns>
     public static string[] CraftedTotals(CraftedProfitResult c) => new[]
     {
         "Crafted units sold: " + c.UnitsSold.ToString(CultureInfo.InvariantCulture),
@@ -224,41 +183,11 @@ internal static class LedgerWindowText
         "Materials with no market value: " + c.UnvaluedMaterialCount.ToString(CultureInfo.InvariantCulture),
     };
 
-    /// <summary>The tooltip of each line of <see cref="CraftedTotals"/>, in the same order; empty when a line has none.</summary>
-    /// <param name="c">The result.</param>
-    /// <returns>The nine tooltips.</returns>
-    public static string[] CraftedTotalsTooltips(CraftedProfitResult c) => new[]
-    {
-        string.Empty,
-        string.Empty,
-        c.CostIsAtLeast ? CraftedAtLeastTooltip : string.Empty,
-        CraftedGilProfitTooltip + (c.CostIsAtLeast ? "\n" + CraftedAtLeastTooltip : string.Empty),
-        CraftedGilProfitTooltip,
-        c.ValueCostIsAtLeast ? CraftedValueProfitTooltip + "\n" + CraftedUnvaluedTooltip : string.Empty,
-        CraftedValueProfitTooltip + (c.ValueCostIsAtLeast ? "\n" + CraftedUnvaluedTooltip : string.Empty),
-        CraftedValueProfitTooltip,
-        CraftedUnvaluedTooltip,
-    };
-
-    /// <summary>The tooltip of the gil profit cell of a crafted-profit row.</summary>
-    /// <param name="r">The row.</param>
-    /// <returns>The text.</returns>
-    public static string CraftedRowGilTooltip(CraftedItemRow r) =>
-        CraftedGilProfitTooltip + (r.CostIsAtLeast ? "\n" + CraftedAtLeastTooltip : string.Empty);
-
-    /// <summary>The tooltip of the value profit cell of a crafted-profit row.</summary>
-    /// <param name="r">The row.</param>
-    /// <returns>The text.</returns>
-    public static string CraftedRowValueTooltip(CraftedItemRow r) =>
-        CraftedValueProfitTooltip + (r.ValueCostIsAtLeast
-            ? "\n" + CraftedUnvaluedTooltip + " (" + r.UnvaluedMaterialCount.ToString(CultureInfo.InvariantCulture) + " here)"
-            : string.Empty);
-
-    /// <summary>The general-pot line.</summary>
+    /// <summary>The other-trading line.</summary>
     /// <param name="c">The result.</param>
     /// <returns>The text.</returns>
     public static string CraftedGeneralLine(CraftedProfitResult c) =>
-        "General pot: sold " + UiText.GilText(c.GeneralRevenue) + ", spent " + UiText.GilText(c.GeneralSpend);
+        "Other trading: sold " + UiText.GilText(c.GeneralRevenue) + ", spent " + UiText.GilText(c.GeneralSpend);
 
     /// <summary>The value shown for the unknown-origin count.</summary>
     /// <param name="c">The result.</param>
@@ -296,9 +225,6 @@ internal static class LedgerWindowText
         var start = DateTime.SpecifyKind(today.AddDays(-(Math.Max(days, 1) - 1)), DateTimeKind.Unspecified);
         return new DateTimeOffset(start, zone.GetUtcOffset(start));
     }
-
-    /// <summary>Tooltip for the days-shown control.</summary>
-    public const string DaysShownTooltip = "Counts whole local calendar days, today included: 1 shows today only, 7 shows today and the six days before it, starting at local midnight. 0 shows everything.";
 
     /// <summary>Header of the history window's date column; the days are UTC days.</summary>
     public const string HistoryDateHeader = "Date (UTC)";
@@ -428,14 +354,6 @@ internal static class LedgerWindowText
     public static string SignedGil(long? value) =>
         value is null ? UiText.GilText(null) : (value.Value > 0 ? "+" : string.Empty) + UiText.GilText(value);
 
-    /// <summary>The tooltip for a number that includes inferred entries.</summary>
-    /// <param name="inferredCount">How many inferred entries.</param>
-    /// <param name="inferredGil">The gil they moved.</param>
-    /// <returns>The text.</returns>
-    public static string InferredTotalTooltip(int inferredCount, long inferredGil) =>
-        "Includes " + inferredCount.ToString(CultureInfo.InvariantCulture) + " inferred entries ("
-        + UiText.GilText(inferredGil) + " gil).";
-
     /// <summary>An item line as text, for example <c>3x Iron Ore (HQ)</c>.</summary>
     /// <param name="names">Item names.</param>
     /// <param name="line">The line.</param>
@@ -491,7 +409,7 @@ public sealed class LedgerWindow : Window
         LedgerTips.ColItemItem, LedgerTips.ColItemQuality, LedgerTips.ColItemBought, LedgerTips.ColItemSpent,
         LedgerTips.ColItemSold, LedgerTips.ColItemMade, LedgerTips.ColItemCrafted, LedgerTips.ColItemAvgBuy,
         LedgerTips.ColItemAvgSale, LedgerTips.ColItemProfit, LedgerTips.ColItemVsMarket, LedgerTips.ColItemNoGil,
-        LedgerWindowText.ItemCraftedTooltip, LedgerWindowText.ItemCraftedTooltip,
+        LedgerTips.ItemCrafted, LedgerTips.ItemCrafted,
     };
 
     private static readonly string?[] CraftedHeaderTips =
@@ -522,7 +440,7 @@ public sealed class LedgerWindow : Window
 
     private static readonly string?[] RetainerHeaderTips =
     {
-        RetainerTips.ColRetainer, RetainerTips.ColGil, RetainerTips.ColListings, RetainerTips.ColLastSeen,
+        RetainerTips.ColRetainer, RetainerTips.ColGil, RetainerTips.ColListings + "\n" + RetainerTips.SalesPriceCheck, RetainerTips.ColLastSeen,
     };
 
     // The Entries tab's columns are the EntryColumn values, in order.
@@ -585,8 +503,6 @@ public sealed class LedgerWindow : Window
     private readonly Action<Guid>? _forgetRetainer;
     private ForgetRequest? _forget;
     private bool _openForget;
-    private readonly Func<CharacterKey, IReadOnlyList<GilSnapshot>>? _getReadings;
-    private bool _auditFailureLogged;
     private IDisposable? _style;
 
     /// <summary>Creates the window, closed.</summary>
@@ -600,7 +516,6 @@ public sealed class LedgerWindow : Window
     /// <param name="log">The plugin log.</param>
     /// <param name="getTheme">Reads the colour theme settings, or null for the default theme.</param>
     /// <param name="getRetainers">Reads the stored retainer snapshots for the Retainers tab, or null for none. Called once per rebuild, never per frame.</param>
-    /// <param name="getReadings">Reads one character's stored gil readings for the audit line, or null for none (then no audit line is drawn). Called once per rebuild, never per frame.</param>
     /// <param name="forgetRetainer">Forgets a stored retainer of the logged-in character once the player has confirmed it, or null to offer no such menu.</param>
     /// <param name="settings">Holds the Entries table's sort and hidden columns and the Hide ~ on totals choice, or null to remember none.</param>
     /// <param name="saveSettings">Saves the settings after one of those choices changes, or null.</param>
@@ -615,7 +530,6 @@ public sealed class LedgerWindow : Window
         IPluginLog log,
         Func<ThemeSettings>? getTheme = null,
         Func<IReadOnlyList<RetainerSnapshot>>? getRetainers = null,
-        Func<CharacterKey, IReadOnlyList<GilSnapshot>>? getReadings = null,
         Action<Guid>? forgetRetainer = null,
         TrackerSettings? settings = null,
         Action? saveSettings = null)
@@ -638,7 +552,6 @@ public sealed class LedgerWindow : Window
         _log = log;
         _getTheme = getTheme;
         _getRetainers = getRetainers;
-        _getReadings = getReadings;
         _forgetRetainer = forgetRetainer;
         _editor.Changed += MarkDirty;
         _mergeDialog.Changed += MarkDirty;
@@ -707,7 +620,7 @@ public sealed class LedgerWindow : Window
                 ImGui.TextDisabled(LedgerWindowText.BuildFailed);
                 if (ImGui.IsItemHovered())
                 {
-                    Tip.Show(LedgerWindowText.BuildFailedTooltip);
+                    Tip.Show(LedgerTips.BuildFailed);
                 }
             }
 
@@ -840,21 +753,6 @@ public sealed class LedgerWindow : Window
         {
             ImGui.TextColored(WarnColor, problem);
         }
-
-        // One quiet audit line, from the cached snapshot. Muted when there is nothing to look at, the warning colour otherwise.
-        if (snap.Audit is { } audit)
-        {
-            if (audit.Quiet)
-            {
-                ImGui.TextDisabled(audit.Text);
-            }
-            else
-            {
-                ImGui.TextColored(WarnColor, audit.Text);
-            }
-
-            Tip.Last(LedgerTips.AuditLine);
-        }
     }
 
     private void DrawControls(Snapshot snap)
@@ -898,7 +796,7 @@ public sealed class LedgerWindow : Window
 
         if (ImGui.IsItemHovered())
         {
-            Tip.Show(LedgerWindowText.DaysShownTooltip);
+            Tip.Show(LedgerTips.DaysShown);
         }
 
         ImGui.SameLine();
@@ -1112,33 +1010,7 @@ public sealed class LedgerWindow : Window
             ReadRetainers(now),
             AllEntriesOf(load.Revisions, query, scope, market),
             RewardsOf(load.Revisions, query),
-            OtherGilViews.Build(load.Revisions, query),
-            AuditOf(character, load.Revisions));
-    }
-
-    // The audit is worked out once per rebuild with the rest of the snapshot (every 5 seconds at most), never per frame. A failing
-    // read or computation hides the line instead of taking the window down, and is logged once.
-    private AuditLineView? AuditOf(CharacterKey character, IReadOnlyList<LedgerEntry> revisions)
-    {
-        if (_getReadings is null)
-        {
-            return null;
-        }
-
-        try
-        {
-            return AuditLineView.Of(GilAudit.Compute(revisions, _getReadings(character), character));
-        }
-        catch (Exception ex)
-        {
-            if (!_auditFailureLogged)
-            {
-                _auditFailureLogged = true;
-                _log.Error("[LGT] Could not work out the ledger audit line: {Error}", LogScrub.Error(ex));
-            }
-
-            return null;
-        }
+            OtherGilViews.Build(load.Revisions, query));
     }
 
     // Built once per rebuild with the rest of the snapshot, never per frame.
@@ -1149,7 +1021,9 @@ public sealed class LedgerWindow : Window
         var lines = view.Rows.Select(r =>
         {
             var e = r.Entry;
-            var what = EntryKindRules.WhatSuffix(e, LedgerWindowText.Label) ?? LedgerWindowText.ItemText(_names, e);
+            var suffix = EntryKindRules.WhatSuffix(e, LedgerWindowText.Label);
+            var what = suffix ?? LedgerWindowText.ItemText(_names, e);
+            var time = LedgerWindowText.LocalTime(e.At);
             var status = new List<string>();
             if (e.Source != LedgerSource.Auto)
             {
@@ -1158,7 +1032,7 @@ public sealed class LedgerWindow : Window
 
             if (e.Confidence == Confidence.Inferred)
             {
-                status.Add("inferred");
+                status.Add("worked out");
             }
 
             var number = numbers.TryGetValue(e.Id, out var n) ? n : 0;
@@ -1171,10 +1045,10 @@ public sealed class LedgerWindow : Window
                 r,
                 number > 0 ? EntryNumbers.Text(number) : "-",
                 number > 0 ? EntryNumbers.IdLine(number, e.Id) : "Entry id " + EntryNumbers.ShortId(e.Id),
-                LedgerWindowText.LocalTime(e.At),
+                time,
                 type,
                 what,
-                e.Label is not null && LedgerWindowText.Basis(e.LabelBasis).Length > 0 ? "Label " + LedgerWindowText.Basis(e.LabelBasis) + "." : string.Empty,
+                e.Label is not null ? LedgerTips.LabelBasisNote(e.LabelBasis) : string.Empty,
                 LedgerWindowText.SignedGil(e.GilDelta),
                 venue,
                 statusText,
@@ -1184,11 +1058,11 @@ public sealed class LedgerWindow : Window
                 marketText,
                 notes,
                 e.Id.ToString(),
-                (number > 0 ? EntryNumbers.Text(number) : "-") + "##row",
                 // Sorting is by value: no number, "-", no gil, no venue and no units all count as no value.
                 new EntrySortKeys(
                     number > 0 ? number : null, e.At, type, what == "-" ? null : what, e.GilDelta, e.Venue is null ? null : venue,
-                    statusText, e.Quantity > 0 ? e.Quantity : null, e.UnitPrice, e.Tax, median, notes));
+                    statusText, e.Quantity > 0 ? e.Quantity : null, e.UnitPrice, e.Tax, median, notes),
+                suffix is null ? ItemListPopup.Build(time, e, c => LedgerWindowText.ItemLineText(_names, c)) : null);
         }).ToArray();
         return new AllList(lines, view);
     }
@@ -1303,6 +1177,21 @@ public sealed class LedgerWindow : Window
         }
     }
 
+    // True for the text just drawn when it did not fit its column, or ran past the window's edge.
+    private static bool CutOff(float available) =>
+        ImGui.GetItemRectSize().X > available + 0.5f || ImGui.GetItemRectMax().X > ImGui.GetWindowPos().X + ImGui.GetWindowSize().X;
+
+    // Text that can be cut off; hovering it then shows all of it, wrapped. whole replaces the text there, one item a line.
+    private static void FullText(string text, string? whole = null)
+    {
+        var available = ImGui.GetContentRegionAvail().X;
+        ImGui.TextUnformatted(text);
+        if (ImGui.IsItemHovered() && CutOff(available))
+        {
+            Tip.Show(whole ?? text);
+        }
+    }
+
     private void DrawEntryRow(Snapshot snap, EntryRow row)
     {
         var e = row.Entry;
@@ -1315,7 +1204,7 @@ public sealed class LedgerWindow : Window
             ImGui.TextColored(InferredColor, LedgerWindowText.InferredMarker);
             if (ImGui.IsItemHovered())
             {
-                Tip.Show(LedgerWindowText.InferredEntryTooltip);
+                Tip.Show(LedgerTips.InferredEntry);
             }
         }
 
@@ -1326,14 +1215,17 @@ public sealed class LedgerWindow : Window
             what += ": " + suffix;
         }
 
+        var whatSpace = ImGui.GetContentRegionAvail().X;
         ImGui.TextUnformatted(what);
-        if (e.Label is not null && LedgerWindowText.Basis(e.LabelBasis).Length > 0 && ImGui.IsItemHovered())
+        if (ImGui.IsItemHovered())
         {
-            Tip.Show("Label " + LedgerWindowText.Basis(e.LabelBasis) + ".");
+            var note = e.Label is null ? string.Empty : LedgerTips.LabelBasisNote(e.LabelBasis);
+            var whole = CutOff(whatSpace) ? what : string.Empty;
+            Tip.Show(whole.Length > 0 && note.Length > 0 ? whole + "\n" + note : whole + note);
         }
 
         ImGui.TableNextColumn();
-        ImGui.TextUnformatted(row.ItemText);
+        FullText(row.ItemText);
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(e.Quantity.ToString(CultureInfo.InvariantCulture));
         ImGui.TableNextColumn();
@@ -1348,11 +1240,11 @@ public sealed class LedgerWindow : Window
         ImGui.TextUnformatted(row.Market);
         if (row.Market.Length > 0 && ImGui.IsItemHovered())
         {
-            Tip.Show(LedgerWindowText.MarketTooltip);
+            Tip.Show(LedgerTips.Market);
         }
 
         ImGui.TableNextColumn();
-        ImGui.TextUnformatted(row.Notes);
+        FullText(row.Notes);
         ImGui.TableNextColumn();
         DrawActions(snap, e);
     }
@@ -1532,9 +1424,16 @@ public sealed class LedgerWindow : Window
             foreach (var t in view.Together)
             {
                 var items = string.Join(", ", t.Items.Select(i => LedgerWindowText.ItemLineText(_names, i)));
+                var space = ImGui.GetContentRegionAvail().X;
                 ImGui.TextUnformatted(LedgerWindowText.LocalTime(t.At) + "  " + LedgerWindowText.Kind(t.Kind) + "  "
                     + (t.Inferred ? LedgerWindowText.InferredMarker : string.Empty) + LedgerWindowText.SignedGil(t.GilDelta)
                     + "  " + (items.Length == 0 ? "-" : items));
+                if (ImGui.IsItemHovered())
+                {
+                    var whole = CutOff(space) ? string.Join("\n", t.Items.Select(i => LedgerWindowText.ItemLineText(_names, i))) : string.Empty;
+                    var note = t.Inferred ? LedgerTips.InferredEntry : string.Empty;
+                    Tip.Show(whole.Length > 0 && note.Length > 0 ? whole + "\n" + note : whole + note);
+                }
             }
         }
     }
@@ -1543,7 +1442,7 @@ public sealed class LedgerWindow : Window
     {
         ImGui.TableNextRow();
         ImGui.TableNextColumn();
-        ImGui.TextUnformatted(_names.NameOf(r.ItemId));
+        FullText(_names.NameOf(r.ItemId));
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(LedgerWindowText.QualityText(r.Quality));
         ImGui.TableNextColumn();
@@ -1577,8 +1476,7 @@ public sealed class LedgerWindow : Window
         ImGui.TextUnformatted(text);
         if (r.CraftedUnitsSold > 0 && ImGui.IsItemHovered())
         {
-            Tip.Show(LedgerWindowText.ItemCraftedTooltip
-                + (r.CraftedCostIsAtLeast ? "\n" + LedgerWindowText.CraftedAtLeastTooltip : string.Empty));
+            Tip.Show(LedgerTips.ItemCraftedCell(r.CraftedCostIsAtLeast));
         }
     }
 
@@ -1619,7 +1517,7 @@ public sealed class LedgerWindow : Window
 
             if (ImGui.IsItemHovered())
             {
-                Tip.Show(LedgerWindowText.CraftedCustomTooltip);
+                Tip.Show(LedgerTips.CraftedCustom);
             }
         }
 
@@ -1629,7 +1527,7 @@ public sealed class LedgerWindow : Window
         ImGui.Spacing();
 
         var totals = LedgerWindowText.CraftedTotals(c);
-        var tips = LedgerWindowText.CraftedTotalsTooltips(c);
+        var tips = LedgerTips.CraftedTotalsTooltips(c);
         for (var i = 0; i < totals.Length; i++)
         {
             ImGui.TextUnformatted(totals[i]);
@@ -1650,14 +1548,14 @@ public sealed class LedgerWindow : Window
         ImGui.TextUnformatted(LedgerWindowText.CraftedGeneralLine(c));
         if (ImGui.IsItemHovered())
         {
-            Tip.Show(LedgerWindowText.CraftedGeneralTooltip);
+            Tip.Show(LedgerTips.CraftedGeneral);
         }
 
-        CountLine(LedgerWindowText.CraftedUnknownLabel, LedgerWindowText.CraftedUnknownValue(c), LedgerWindowText.CraftedUnknownTooltip);
-        CountLine(LedgerWindowText.CraftedUnattributableLabel, LedgerWindowText.CraftedUnattributableValue(c), LedgerWindowText.CraftedUnattributableTooltip);
+        CountLine(LedgerWindowText.CraftedUnknownLabel, LedgerWindowText.CraftedUnknownValue(c), LedgerTips.CraftedUnknown);
+        CountLine(LedgerWindowText.CraftedUnattributableLabel, LedgerWindowText.CraftedUnattributableValue(c), LedgerTips.CraftedUnattributable);
         if (c.UnusableSales > 0)
         {
-            CountLine(LedgerWindowText.CraftedUnusableLabel, LedgerWindowText.CraftedUnusableValue(c), LedgerWindowText.CraftedUnusableTooltip);
+            CountLine(LedgerWindowText.CraftedUnusableLabel, LedgerWindowText.CraftedUnusableValue(c), LedgerTips.CraftedUnusable);
         }
 
         ImGui.Spacing();
@@ -1687,7 +1585,7 @@ public sealed class LedgerWindow : Window
             {
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();
-                ImGui.TextUnformatted(_names.NameOf(r.ItemId));
+                FullText(_names.NameOf(r.ItemId));
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(LedgerWindowText.QualityText(r.Quality));
                 ImGui.TableNextColumn();
@@ -1696,33 +1594,47 @@ public sealed class LedgerWindow : Window
                 ImGui.TextUnformatted(UiText.GilText(r.Revenue));
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(LedgerWindowText.BoundGil(r.MaterialCost, r.CostIsAtLeast, LedgerWindowText.AtLeast));
+                BoundTip(r.CostIsAtLeast, LedgerTips.CraftedAtLeast);
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(LedgerWindowText.BoundGil(r.Profit, r.CostIsAtLeast, LedgerWindowText.AtMost));
                 if (ImGui.IsItemHovered())
                 {
-                    Tip.Show(LedgerWindowText.CraftedRowGilTooltip(r));
+                    Tip.Show(LedgerTips.CraftedRowGil(r));
                 }
 
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted((r.CostIsAtLeast && r.Margin is not null ? LedgerWindowText.AtMost : string.Empty) + LedgerWindowText.MarginText(r.Margin));
+                BoundTip(r.CostIsAtLeast && r.Margin is not null, LedgerTips.CraftedAtLeast);
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(LedgerWindowText.BoundGil(r.ValueMaterialCost, r.ValueCostIsAtLeast, LedgerWindowText.AtLeast));
+                BoundTip(r.ValueCostIsAtLeast, LedgerTips.CraftedValueBound);
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(LedgerWindowText.BoundGil(r.ValueProfit, r.ValueCostIsAtLeast, LedgerWindowText.AtMost));
                 if (ImGui.IsItemHovered())
                 {
-                    Tip.Show(LedgerWindowText.CraftedRowValueTooltip(r));
+                    Tip.Show(LedgerTips.CraftedRowValue(r));
                 }
 
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted((r.ValueCostIsAtLeast && r.ValueMargin is not null ? LedgerWindowText.AtMost : string.Empty) + LedgerWindowText.MarginText(r.ValueMargin));
+                BoundTip(r.ValueCostIsAtLeast && r.ValueMargin is not null, LedgerTips.CraftedValueBound);
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(LedgerWindowText.BoundGil(r.AvgUnitProfit, r.CostIsAtLeast, LedgerWindowText.AtMost));
+                BoundTip(r.CostIsAtLeast && r.AvgUnitProfit is not null, LedgerTips.CraftedAtLeast);
             }
         }
         finally
         {
             ImGui.EndTable();
+        }
+    }
+
+    // The reason on a figure marked "at least" or "at most".
+    private static void BoundTip(bool isBound, string tip)
+    {
+        if (isBound && ImGui.IsItemHovered())
+        {
+            Tip.Show(tip);
         }
     }
 
@@ -1749,11 +1661,10 @@ public sealed class LedgerWindow : Window
 
         var lines = r.Entries.Select(l =>
             LedgerWindowText.LocalTime(l.At) + "  " + LedgerWindowText.Kind(l.Kind) + " " + l.Quantity.ToString(CultureInfo.InvariantCulture)
-            + " at " + UiText.GilText(l.UnitPrice) + "; market median "
+            + " at " + UiText.GilText(l.UnitPrice) + "; market low "
             + (l.Market is null ? LedgerWindowText.NoMarketData : UiText.GilText(l.Market.Median)));
         Tip.Show(
-            "Positive means better than the market low that day (paid less, or sold for more). Market days are UTC days.\n"
-            + LedgerWindowText.MarketTooltip + "\n" + string.Join("\n", lines.Take(20)));
+            LedgerTips.VsMarket + "\n" + string.Join("\n", lines.Take(20)));
     }
 
     // A By item or By day total: it can sum several entries, so the mark on it can be hidden.
@@ -1762,7 +1673,7 @@ public sealed class LedgerWindow : Window
         ImGui.TextUnformatted(InferredMark.Total(value, inferredCount, _hideTotalMark));
         if (inferredCount > 0 && ImGui.IsItemHovered())
         {
-            Tip.Show(LedgerWindowText.InferredTotalTooltip(inferredCount, inferredGil));
+            Tip.Show(LedgerTips.InferredTotal(inferredCount, inferredGil));
         }
     }
 
@@ -1823,15 +1734,17 @@ public sealed class LedgerWindow : Window
                 {
                     ImGui.TableNextRow();
                     ImGui.TableNextColumn();
-                    ImGui.TextUnformatted(_names.NameOf(p.ItemId));
+                    FullText(_names.NameOf(p.ItemId));
                     ImGui.TableNextColumn();
                     ImGui.TextUnformatted(LedgerWindowText.QualityText(p.Quality));
                     ImGui.TableNextColumn();
                     ImGui.TextUnformatted(p.Units.ToString(CultureInfo.InvariantCulture));
                     ImGui.TableNextColumn();
                     ImGui.TextUnformatted((p.CostIsAtLeast ? LedgerWindowText.AtLeast : string.Empty) + UiText.GilText(p.TotalCost));
+                    BoundTip(p.CostIsAtLeast, LedgerTips.CraftCostAtLeast);
                     ImGui.TableNextColumn();
                     ImGui.TextUnformatted((p.CostIsAtLeast && p.CostPerUnit is not null ? LedgerWindowText.AtLeast : string.Empty) + UiText.GilText(p.CostPerUnit));
+                    BoundTip(p.CostIsAtLeast && p.CostPerUnit is not null, LedgerTips.CraftCostAtLeast);
                 }
             }
             finally
@@ -1847,29 +1760,30 @@ public sealed class LedgerWindow : Window
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(LedgerWindowText.LocalTime(s.At));
         ImGui.TableNextColumn();
-        ImGui.TextUnformatted(s.Failed
-            ? "(failed, nothing made)"
-            : string.Join(", ", s.Products.Select(p => LedgerWindowText.ItemLineText(_names, p))));
+        var products = s.Products.Select(p => LedgerWindowText.ItemLineText(_names, p)).ToArray();
+        FullText(s.Failed ? "(failed, nothing made)" : string.Join(", ", products), s.Failed ? null : string.Join("\n", products));
         ImGui.TableNextColumn();
-        ImGui.TextUnformatted(string.Join(", ", s.Materials.Select(m => LedgerWindowText.ItemLineText(_names, m))));
+        var materials = s.Materials.Select(m => LedgerWindowText.ItemLineText(_names, m)).ToArray();
+        FullText(string.Join(", ", materials), string.Join("\n", materials));
         ImGui.TableNextColumn();
         ImGui.TextUnformatted((s.CostIsAtLeast ? LedgerWindowText.AtLeast : string.Empty) + UiText.GilText(s.MaterialCost));
         if (s.Unpriced.Count > 0 && ImGui.IsItemHovered())
         {
-            Tip.Show("No purchase history for: "
+            Tip.Show("No recorded purchase for: "
                 + string.Join(", ", s.Unpriced.Select(m => LedgerWindowText.ItemLineText(_names, m))));
         }
 
         ImGui.TableNextColumn();
         var partial = s.CostIsAtLeast || s.Unpriced.Count > 0;
         ImGui.TextUnformatted(s.MultiProduct ? "several products" : (partial && s.CostPerUnit is not null ? LedgerWindowText.AtLeast : string.Empty) + UiText.GilText(s.CostPerUnit));
+        BoundTip(!s.MultiProduct && partial && s.CostPerUnit is not null, LedgerTips.CraftCostAtLeast);
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(UiText.GilText(s.AvgSalePrice));
         ImGui.TableNextColumn();
         ImGui.TextUnformatted((partial && s.EstimatedMarginPerUnit is not null ? LedgerWindowText.AtMost : string.Empty) + LedgerWindowText.SignedGil(s.EstimatedMarginPerUnit));
         if (partial && s.EstimatedMarginPerUnit is not null && ImGui.IsItemHovered())
         {
-            Tip.Show(LedgerWindowText.MarginAtMostTooltip);
+            Tip.Show(LedgerTips.MarginAtMost);
         }
 
         ImGui.TableNextColumn();
@@ -1878,8 +1792,8 @@ public sealed class LedgerWindow : Window
         if (ImGui.IsItemHovered())
         {
             Tip.Show(partial && s.MarketValueMargin is not null
-                ? LedgerWindowText.MarketTooltip + "\n" + LedgerWindowText.MarginAtMostTooltip
-                : LedgerWindowText.MarketTooltip);
+                ? LedgerTips.Market + "\n" + LedgerTips.MarginAtMost
+                : LedgerTips.Market);
         }
     }
 
@@ -2002,8 +1916,7 @@ public sealed class LedgerWindow : Window
                 }
                 else
                 {
-                    // The number carries the row selection, so it cannot be hidden.
-                    ImGui.TableSetupColumn(label, column == EntryColumn.Number ? ImGuiTableColumnFlags.NoHide : ImGuiTableColumnFlags.None);
+                    ImGui.TableSetupColumn(label);
                 }
             }
 
@@ -2034,7 +1947,7 @@ public sealed class LedgerWindow : Window
 
     private void DrawColumnsButton()
     {
-        if (ImGui.Button("Columns"))
+        if (ColumnsListButton())
         {
             ImGui.OpenPopup("##entryColumns");
         }
@@ -2047,10 +1960,14 @@ public sealed class LedgerWindow : Window
 
         try
         {
+            ImGui.TextDisabled(EntriesColumns.ListHeading);
+            ImGui.Separator();
             foreach (var column in EntriesColumns.Hideable)
             {
                 var shown = !_hiddenColumns.Contains(column);
-                if (ImGui.Checkbox(EntriesColumns.Label(column), ref shown))
+                // The last shown column cannot be unticked.
+                if (ImGui.Checkbox(EntriesColumns.Label(column), ref shown)
+                    && (shown || _hiddenColumns.Count + 1 < EntryColumnOrder.Length))
                 {
                     var hidden = new HashSet<EntryColumn>(_hiddenColumns);
                     _ = shown ? hidden.Remove(column) : hidden.Add(column);
@@ -2071,6 +1988,48 @@ public sealed class LedgerWindow : Window
         {
             ImGui.EndPopup();
         }
+    }
+
+    // A columns icon, how many are shown and a down arrow, outlined in the accent colour while any column is hidden. The icons
+    // come from another font than the words, so all three are drawn over an unlabelled button.
+    private bool ColumnsListButton()
+    {
+        var text = EntriesColumns.ButtonText(_hiddenColumns.Count);
+        var icon = FontAwesomeIcon.Columns.ToIconString();
+        var caret = FontAwesomeIcon.CaretDown.ToIconString();
+        ImGui.PushFont(UiBuilder.IconFont);
+        var iconWidth = ImGui.CalcTextSize(icon).X;
+        var caretWidth = ImGui.CalcTextSize(caret).X;
+        ImGui.PopFont();
+
+        var padding = ImGui.GetStyle().FramePadding;
+        var gap = ImGui.GetStyle().ItemInnerSpacing.X;
+        var width = (padding.X * 2f) + iconWidth + gap + ImGui.CalcTextSize(text).X + gap + caretWidth;
+        var start = ImGui.GetCursorScreenPos();
+
+        var outlined = _hiddenColumns.Count > 0;
+        if (outlined)
+        {
+            ImGui.PushStyleColor(ImGuiCol.Border, ImGui.GetColorU32(ImGuiCol.CheckMark));
+            ImGui.PushStyleVar(ImGuiStyleVar.FrameBorderSize, 1.5f * ImGuiHelpers.GlobalScale);
+        }
+
+        var pressed = ImGui.Button("##columnsButton", new Vector2(width, ImGui.GetFrameHeight()));
+        if (outlined)
+        {
+            ImGui.PopStyleVar();
+            ImGui.PopStyleColor();
+        }
+
+        var draw = ImGui.GetWindowDrawList();
+        var colour = ImGui.GetColorU32(ImGuiCol.Text);
+        var at = start + padding;
+        ImGui.PushFont(UiBuilder.IconFont);
+        draw.AddText(at, colour, icon);
+        draw.AddText(at with { X = start.X + width - padding.X - caretWidth }, colour, caret);
+        ImGui.PopFont();
+        draw.AddText(at with { X = at.X + iconWidth + gap }, colour, text);
+        return pressed;
     }
 
     // A choice made in the Columns popup. Hiding the sorted column ends the sort (ImGui does the same), so no hidden column orders the rows.
@@ -2173,58 +2132,83 @@ public sealed class LedgerWindow : Window
     private void DrawEntryLine(Snapshot snap, AllLine line)
     {
         var e = line.Row.Entry;
+        var rowColumn = EntriesColumns.RowColumn(_hiddenColumns);
+        var rowHovered = false;
+
+        // Moves to the next column. In the first shown one, a full-width selectable takes the row's hover and clicks.
+        bool NextCell(EntryColumn column)
+        {
+            var shown = ImGui.TableNextColumn();
+            if (column != rowColumn)
+            {
+                return shown;
+            }
+
+            var selected = _selectedEntry == e.Id;
+            if (ImGui.Selectable("##row", selected, ImGuiSelectableFlags.SpanAllColumns))
+            {
+                _selectedEntry = selected ? null : e.Id;
+            }
+
+            rowHovered = ImGui.IsItemHovered();
+            if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
+            {
+                _selectedEntry = e.Id;
+            }
+
+            DrawRowMenu(snap, e);
+            ImGui.SameLine(0f, 0f);
+            return shown;
+        }
+
+        // The text of the hovered cell, when it is cut off.
+        string? cut = null;
+        void Cell(EntryColumn column, string text)
+        {
+            var shown = NextCell(column);
+            var available = ImGui.GetContentRegionAvail().X;
+            ImGui.TextUnformatted(text);
+            if (shown && ImGui.IsItemHovered() && CutOff(available))
+            {
+                cut = text;
+            }
+        }
+
         ImGui.TableNextRow();
-        ImGui.TableNextColumn();
-
-        // The full-width selectable draws the number and takes the row's hover and clicks, whichever columns are shown.
-        var selected = _selectedEntry == e.Id;
-        if (ImGui.Selectable(line.RowLabel, selected, ImGuiSelectableFlags.SpanAllColumns))
-        {
-            _selectedEntry = selected ? null : e.Id;
-        }
-
-        var rowHovered = ImGui.IsItemHovered();
-        if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
-        {
-            _selectedEntry = e.Id;
-        }
-
-        DrawRowMenu(snap, e);
-
-        ImGui.TableNextColumn();
+        NextCell(EntryColumn.Number);
+        ImGui.TextUnformatted(line.Number);
+        NextCell(EntryColumn.Time);
         ImGui.TextUnformatted(line.Time);
-        ImGui.TableNextColumn();
-        ImGui.TextUnformatted(line.Type);
+        Cell(EntryColumn.Type, line.Type);
         // False for a hidden column, where nothing is drawn and a hover test would answer for the cell before it.
-        var whatShown = ImGui.TableNextColumn();
-        var clipped = ImGui.CalcTextSize(line.What).X > ImGui.GetContentRegionAvail().X;
+        var whatShown = NextCell(EntryColumn.What);
+        var whatSpace = ImGui.GetContentRegionAvail().X;
         ImGui.TextUnformatted(line.What);
+        var clipped = CutOff(whatSpace);
         var whatHovered = whatShown && ImGui.IsItemHovered();
-        ImGui.TableNextColumn();
+        NextCell(EntryColumn.Gil);
         ImGui.TextUnformatted(line.Gil);
-        ImGui.TableNextColumn();
-        ImGui.TextUnformatted(line.Venue);
-        ImGui.TableNextColumn();
-        ImGui.TextUnformatted(line.Status);
+        Cell(EntryColumn.Venue, line.Venue);
+        Cell(EntryColumn.Status, line.Status);
 
-        ImGui.TableNextColumn();
+        NextCell(EntryColumn.Qty);
         ImGui.TextUnformatted(line.Qty);
-        ImGui.TableNextColumn();
+        NextCell(EntryColumn.UnitPrice);
         ImGui.TextUnformatted(line.UnitPrice);
-        ImGui.TableNextColumn();
+        NextCell(EntryColumn.Tax);
         ImGui.TextUnformatted(line.Tax);
-        var marketShown = ImGui.TableNextColumn();
+        var marketShown = NextCell(EntryColumn.Market);
         ImGui.TextUnformatted(line.Market);
         var marketHovered = marketShown && line.Market.Length > 0 && ImGui.IsItemHovered();
-        ImGui.TableNextColumn();
-        ImGui.TextUnformatted(line.Notes);
+        Cell(EntryColumn.Notes, line.Notes);
 
         // One tooltip per row: the clipped What text in full, the label basis and the market note when those cells are hovered, then the
         // entry's number and short id with a hint about the menu, the only way to edit, delete or restore from this table.
         if (rowHovered)
         {
             var parts = new List<string>();
-            if (whatHovered && clipped)
+            var items = whatHovered ? line.Items : null;
+            if (items is null && whatHovered && clipped)
             {
                 parts.Add(line.What);
             }
@@ -2234,13 +2218,26 @@ public sealed class LedgerWindow : Window
                 parts.Add(line.LabelNote);
             }
 
+            if (cut is not null)
+            {
+                parts.Add(cut);
+            }
+
             if (marketHovered)
             {
-                parts.Add(LedgerWindowText.MarketTooltip);
+                parts.Add(LedgerTips.Market);
             }
 
             parts.Add(line.IdLine + ". " + LedgerTips.RowMenuHint);
-            Tip.Show(string.Join("\n", parts));
+            var text = string.Join("\n", parts);
+            if (items is null)
+            {
+                Tip.Show(text);
+            }
+            else
+            {
+                Tip.Items(items, text);
+            }
         }
     }
 
@@ -2294,13 +2291,13 @@ public sealed class LedgerWindow : Window
                 {
                     ImGui.TableNextRow();
                     ImGui.TableNextColumn();
-                    ImGui.TextUnformatted(line.Group);
+                    FullText(line.Group);
                     ImGui.TableNextColumn();
                     ImGui.TextUnformatted(line.Time);
                     ImGui.TableNextColumn();
                     ImGui.TextUnformatted(line.Gil);
                     ImGui.TableNextColumn();
-                    ImGui.TextUnformatted(line.Message);
+                    FullText(line.Message);
                     ImGui.TableNextColumn();
                     DrawActions(snap, line.Row.Entry);
                 }
@@ -2341,7 +2338,6 @@ public sealed class LedgerWindow : Window
         }
 
         ImGui.TextDisabled(LedgerWindowText.RetainersStaleNote);
-        Tip.Last(RetainerTips.SalesPriceCheck);
         // The rows are the logged-in character's, whichever ledger is picked, so forgetting is offered only while the two are
         // the same and that ledger can be written.
         var canForget = _forgetRetainer is not null && !snap.ReadOnly && snap.Character.Equals(_currentCharacter());
@@ -2370,7 +2366,7 @@ public sealed class LedgerWindow : Window
                 try
                 {
                     ImGui.Selectable(name);
-                    Tip.Last(line.Row.Unsure ? RetainerTips.UnsureRow : RetainerTips.RetainerRowHint);
+                    Tip.Last(line.Row.Unsure ? RetainerTips.UnsureRow + "\n" + RetainerTips.RetainerRowHint : RetainerTips.RetainerRowHint);
                     DrawRetainerMenu(line, name, canForget);
                 }
                 finally
@@ -2395,6 +2391,7 @@ public sealed class LedgerWindow : Window
             Tip.Last(RetainerTips.TotalRow);
             ImGui.TableNextColumn();
             ImGui.TextUnformatted(list.TotalListings.ToString(CultureInfo.InvariantCulture));
+            Tip.Last(RetainerTips.TotalListings);
         }
         finally
         {
@@ -2514,13 +2511,12 @@ public sealed class LedgerWindow : Window
         RetainerList Retainers,
         AllList All,
         RewardList Rewards,
-        OtherGilView OtherTotals,
-        AuditLineView? Audit);
+        OtherGilView OtherTotals);
 
     private sealed record AllLine(
         AllEntriesRow Row, string Number, string IdLine, string Time, string Type, string What, string LabelNote, string Gil, string Venue,
-        string Status, string Qty, string UnitPrice, string Tax, string Market, string Notes, string PushKey, string RowLabel,
-        EntrySortKeys Keys);
+        string Status, string Qty, string UnitPrice, string Tax, string Market, string Notes, string PushKey,
+        EntrySortKeys Keys, ItemPopup? Items);
 
     private sealed record AllList(IReadOnlyList<AllLine> Lines, AllEntriesView Totals);
 

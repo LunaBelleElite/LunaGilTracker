@@ -11,6 +11,7 @@ namespace LunaGilTracker.Windows.Theme;
 public static class LedgerStyle
 {
     private const uint Transparent = 0x00000000;
+    private const float TableLineStrength = 0.45f;
 
     /// <summary>
     /// Pushes every colour and style variable the ledger look needs. Disposing the returned scope pops all of
@@ -76,6 +77,8 @@ public static class LedgerStyle
         var selSoft = Mix(t.Panel, t.Selection, 0.55f);
         var selHover = Mix(t.Panel, t.Selection, 0.75f);
         var selActive = Mix(t.Panel, t.Selection, 0.9f);
+        var band = ThemeSurfaces.BandColour(t);
+        var tab = ThemeSurfaces.SelectedTabColour(t);
         return new[]
         {
             (ImGuiCol.WindowBg, ThemeSurfaces.BodyColour(t)),
@@ -83,9 +86,9 @@ public static class LedgerStyle
             (ImGuiCol.PopupBg, t.Panel),
             (ImGuiCol.Border, t.Border),
             (ImGuiCol.BorderShadow, Transparent),
-            (ImGuiCol.TitleBg, t.HeaderBg),
-            (ImGuiCol.TitleBgActive, t.HeaderBg),
-            (ImGuiCol.TitleBgCollapsed, t.HeaderBg),
+            (ImGuiCol.TitleBg, band),
+            (ImGuiCol.TitleBgActive, band),
+            (ImGuiCol.TitleBgCollapsed, band),
             (ImGuiCol.Text, t.Text),
             (ImGuiCol.TextDisabled, t.TextMuted),
             (ImGuiCol.FrameBg, t.PanelAlt),
@@ -97,14 +100,15 @@ public static class LedgerStyle
             (ImGuiCol.Header, selSoft),
             (ImGuiCol.HeaderHovered, selHover),
             (ImGuiCol.HeaderActive, selActive),
-            (ImGuiCol.Tab, t.HeaderBg),
-            (ImGuiCol.TabHovered, t.Accent),
-            (ImGuiCol.TabActive, t.Selection),
-            (ImGuiCol.TabUnfocused, t.HeaderBg),
-            (ImGuiCol.TabUnfocusedActive, Mix(t.HeaderBg, t.Selection, 0.6f)),
-            (ImGuiCol.TableHeaderBg, t.HeaderBg),
-            (ImGuiCol.TableBorderStrong, t.Rule),
-            (ImGuiCol.TableBorderLight, t.Rule),
+            (ImGuiCol.Tab, band),
+            (ImGuiCol.TabHovered, ThemeSurfaces.HoveredTabColour(t)),
+            (ImGuiCol.TabActive, tab),
+            (ImGuiCol.TabUnfocused, band),
+            (ImGuiCol.TabUnfocusedActive, Mix(band, tab, 0.6f)),
+            (ImGuiCol.TableHeaderBg, band),
+            // Pulled towards the text colour so columns stand apart; ImGui's table lines cannot be made thicker.
+            (ImGuiCol.TableBorderStrong, Mix(t.Rule, t.Text, TableLineStrength)),
+            (ImGuiCol.TableBorderLight, Mix(t.Rule, t.Text, TableLineStrength)),
             (ImGuiCol.TableRowBg, Transparent),
             (ImGuiCol.TableRowBgAlt, WithAlpha(t.PanelAlt, 0.5f)),
             (ImGuiCol.ScrollbarBg, t.Panel),

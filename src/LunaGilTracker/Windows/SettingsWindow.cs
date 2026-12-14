@@ -45,6 +45,13 @@ public sealed class SettingsWindow : Window
     private IDisposable? _styleScope;
     private bool _themeDirty;
     private bool _pasteFailed;
+    private readonly ThemeLibrary? _themes;
+    private IReadOnlyList<string> _themeNames = Array.Empty<string>();
+    private long _themeNamesAt = long.MinValue;
+    private string _themeName = string.Empty;
+    private string _themeChosen = string.Empty;
+    private string _themeDeleteArmed = string.Empty;
+    private string _themeNote = string.Empty;
     private readonly PendingEdit<int> _pendingInts = new();
     private readonly PendingEdit<double> _pendingDoubles = new();
     private readonly PendingEdit<string> _pendingTexts = new();
@@ -77,7 +84,7 @@ public sealed class SettingsWindow : Window
         Func<IReadOnlyList<WorldChoice>>? getWorldChoices = null,
         Func<IReadOnlyList<RowEvidenceSummary>>? getEvidence = null, Func<int>? getDiscoveryCount = null,
         Func<string?, bool>? startReport = null, Func<bool>? reportRunning = null, Func<DiagnosticWriteResult?>? lastReport = null,
-        Action? testAlert = null)
+        Action? testAlert = null, string? themesFolder = null)
         : base("Luna Gil Tracker: settings###LGTSettings")
     {
         _settings = settings;
@@ -94,6 +101,7 @@ public sealed class SettingsWindow : Window
         _reportRunning = reportRunning;
         _lastReport = lastReport;
         _testAlert = testAlert;
+        _themes = themesFolder is null ? null : new ThemeLibrary(themesFolder);
         Size = new System.Numerics.Vector2(520, 560);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new System.Numerics.Vector2(360, 300), MaximumSize = new System.Numerics.Vector2(4000, 4000) };
@@ -302,28 +310,6 @@ public sealed class SettingsWindow : Window
 
     private static byte Channel(float f) => (byte)Math.Clamp((int)MathF.Round(f * 255f), 0, 255);
 
-    private static string SlotTip(ThemeSlot slot) => slot switch
-    {
-        ThemeSlot.Page => "Colours the backdrop behind everything.",
-        ThemeSlot.Panel => "Colours the main reading surface of each window.",
-        ThemeSlot.PanelAlt => "Colours the alternate surface used for striped rows.",
-        ThemeSlot.Rule => "Colours the thin separator lines.",
-        ThemeSlot.Border => "Colours the outlines of boxes and inputs.",
-        ThemeSlot.HeaderBg => "Colours the background of table and section headers.",
-        ThemeSlot.Text => "Colours body text.",
-        ThemeSlot.TextMuted => "Colours secondary, dimmed text.",
-        ThemeSlot.HeaderText => "Colours text on a header background.",
-        ThemeSlot.Accent => "Colours links, active tabs and emphasis.",
-        ThemeSlot.ButtonHover => "Colours a button under the pointer.",
-        ThemeSlot.ButtonActive => "Colours a button while it is pressed.",
-        ThemeSlot.ScrollGrab => "Colours the draggable part of a scrollbar.",
-        ThemeSlot.ScrollGrabHover => "Colours the scrollbar grab under the pointer.",
-        ThemeSlot.Selection => "Colours the background of a selected row.",
-        ThemeSlot.Gain => "Colours money gained or a price below normal.",
-        ThemeSlot.Loss => "Colours money lost or a price above normal.",
-        _ => "Colours part of the ledger look.",
-    };
-
     private static string GroupTitle(ThemeSlotGroup group) => group switch
     {
         ThemeSlotGroup.Surfaces => "Surfaces",
@@ -387,16 +373,16 @@ public sealed class SettingsWindow : Window
             {
                 var colour = ToVector(effective[slot]);
                 if (ImGui.ColorEdit4("##theme" + slot, ref colour,
-                    ImGuiColorEditFlags.NoAlpha | ImGuiColorEditFlags.Uint8 | ImGuiColorEditFlags.NoInputs))
+                    ImGuiColorEditFlags.NoAlpha | ImGuiColorEditFlags.Uint8 | ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.NoTooltip))
                 {
                     _pasteFailed = false;
                     ApplyTheme(ThemeResolver.SetOverride(stored, slot, ToPacked(colour)));
                 }
 
-                Tip(SlotTip(slot));
+                Tip(OptionTips.Slot(slot) ?? string.Empty);
                 ImGui.SameLine();
                 ImGui.TextUnformatted(ThemeSlots.DisplayName(slot));
-                Tip(SlotTip(slot));
+                Tip(OptionTips.Slot(slot) ?? string.Empty);
                 if (stored.Overrides is not null && stored.Overrides.ContainsKey(slot.ToString()))
                 {
                     ImGui.SameLine();
@@ -448,12 +434,123 @@ public sealed class SettingsWindow : Window
             ImGui.TextColored(ToVector(effective[ThemeSlot.Loss]), "That isn't a theme. Copy one from this window.");
         }
 
+        DrawMyThemes(stored, effective);
+
         // Save once the change settles (not on every frame of a colour drag).
         if (_themeDirty && !ImGui.IsMouseDown(ImGuiMouseButton.Left))
         {
             _themeDirty = false;
             _save();
         }
+    }
+
+    // Saved themes. The folder is read every two seconds at most, and again after a change made here.
+    private void DrawMyThemes(ThemeSettings stored, LedgerTheme effective)
+    {
+        if (_themes is null)
+        {
+            return;
+        }
+
+        if (Environment.TickCount64 >= _themeNamesAt)
+        {
+            _themeNames = _themes.Names();
+            _themeNamesAt = Environment.TickCount64 + 2000;
+        }
+
+        var scale = ImGuiHelpers.GlobalScale;
+        ImGui.TextUnformatted(ThemeLibraryText.Heading);
+        Tip(SettingsTips.MyThemes);
+
+        ImGui.SetNextItemWidth(200 * scale);
+        ImGui.InputText("##themeName", ref _themeName, ThemeLibrary.MaxNameLength);
+        Tip(SettingsTips.ThemeName);
+
+        var named = ThemeLibrary.TryCleanName(_themeName, out var name);
+        var existing = named && _themeNames.Contains(name, StringComparer.OrdinalIgnoreCase);
+        ImGui.SameLine();
+        ImGui.BeginDisabled(!named);
+        if (ImGui.Button((existing ? "Replace" : "Save") + "##theme"))
+        {
+            var saved = _themes.Save(name, stored);
+            _themeNote = saved ? ThemeLibraryText.Saved : ThemeLibraryText.SaveFailed;
+            _themeChosen = saved ? name : _themeChosen;
+            _themeNamesAt = long.MinValue;
+        }
+
+        ImGui.EndDisabled();
+        Tip(SettingsTips.ThemeSave);
+        if (!named && _themeName.Trim().Length > 0)
+        {
+            ImGui.TextColored(ToVector(effective[ThemeSlot.Loss]), ThemeLibraryText.BadName);
+        }
+
+        if (_themeNames.Count == 0)
+        {
+            ImGui.TextDisabled(ThemeLibraryText.NoneSaved);
+        }
+        else
+        {
+            DrawSavedThemes(scale);
+        }
+
+        if (ImGui.Button("Open themes folder##theme"))
+        {
+            _themeNote = OpenDirectory(_themes.Folder, create: true) ? string.Empty : ThemeLibraryText.FolderFailed;
+        }
+
+        Tip(SettingsTips.ThemeFolder);
+        if (_themeNote.Length > 0)
+        {
+            ImGui.TextDisabled(_themeNote);
+        }
+    }
+
+    private void DrawSavedThemes(float scale)
+    {
+        var names = _themeNames.ToArray();
+        var chosen = Math.Max(0, Array.FindIndex(names, n => string.Equals(n, _themeChosen, StringComparison.OrdinalIgnoreCase)));
+        ImGui.SetNextItemWidth(200 * scale);
+        if (ImGui.Combo("##themeList", ref chosen, names, names.Length))
+        {
+            _themeName = names[chosen];
+            _themeDeleteArmed = string.Empty;
+        }
+
+        _themeChosen = names[chosen];
+        Tip(SettingsTips.ThemeList);
+
+        ImGui.SameLine();
+        if (ImGui.Button("Load##theme"))
+        {
+            if (_themes!.TryLoad(_themeChosen, out var loaded))
+            {
+                _pasteFailed = false;
+                _themeNote = ThemeLibraryText.Loaded;
+                ApplyTheme(loaded);
+            }
+            else
+            {
+                _themeNote = ThemeLibraryText.LoadFailed;
+            }
+        }
+
+        Tip(SettingsTips.ThemeLoad);
+
+        ImGui.SameLine();
+        var armed = string.Equals(_themeDeleteArmed, _themeChosen, StringComparison.Ordinal);
+        if (ImGui.Button((armed ? "Confirm delete" : "Delete") + "##theme"))
+        {
+            if (armed)
+            {
+                _themeNote = _themes!.Delete(_themeChosen) ? ThemeLibraryText.Deleted : ThemeLibraryText.DeleteFailed;
+                _themeNamesAt = long.MinValue;
+            }
+
+            _themeDeleteArmed = armed ? string.Empty : _themeChosen;
+        }
+
+        Tip(SettingsTips.ThemeDelete);
     }
 
     private void DrawBackfill()
@@ -595,7 +692,7 @@ public sealed class SettingsWindow : Window
         ImGui.TextUnformatted(SettingsLabels.RetainerSnapshotKeepDays);
         ImGui.SameLine();
         ImGui.TextDisabled("(default " + defaults.RetainerSnapshotKeepDays.ToString(CultureInfo.InvariantCulture) + ", " + LedgerSettingsUi.MinKeepDays.ToString(CultureInfo.InvariantCulture) + " to " + LedgerSettingsUi.MaxKeepDays.ToString(CultureInfo.InvariantCulture) + ")");
-        ImGui.TextDisabled("    Retainer inventory snapshots unseen for this many days are forgotten.");
+        ImGui.TextDisabled("    Retainers with an unread name, unseen for this many days, are forgotten.");
 
         if (ImGui.Button("Reset ledger settings to defaults##ledger"))
         {
@@ -969,14 +1066,20 @@ public sealed class SettingsWindow : Window
     }
 
     // Opens the folder holding the report in the system file browser. False when that failed (the player can copy the path).
-    private bool OpenFolder(string file)
+    private bool OpenFolder(string file) => OpenDirectory(Path.GetDirectoryName(file), create: false);
+
+    private bool OpenDirectory(string? folder, bool create)
     {
         try
         {
-            var folder = Path.GetDirectoryName(file);
             if (string.IsNullOrEmpty(folder))
             {
                 return false;
+            }
+
+            if (create)
+            {
+                Directory.CreateDirectory(folder);
             }
 
             using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = folder, UseShellExecute = true });
@@ -984,7 +1087,7 @@ public sealed class SettingsWindow : Window
         }
         catch (Exception ex)
         {
-            _log.Warning("[LGT] could not open the report folder ({Kind})", ex.GetType().Name);
+            _log.Warning("[LGT] could not open a folder ({Kind})", ex.GetType().Name);
             return false;
         }
     }

@@ -75,6 +75,15 @@ public static class UiText
     public static string SalesPerDayText(double? rate)
         => rate is null ? Dash : rate.Value.ToString("0.##", CultureInfo.InvariantCulture);
 
+    private static string AgeWords(TimeSpan? age)
+    {
+        var a = age ?? TimeSpan.Zero;
+        var (count, unit) = a < TimeSpan.FromHours(1) ? ((int)a.TotalMinutes, "minute")
+            : a < TimeSpan.FromDays(2) ? ((int)a.TotalHours, "hour")
+            : ((int)a.TotalDays, "day");
+        return Num(count) + " " + unit + (count == 1 ? string.Empty : "s");
+    }
+
     /// <summary>The full sentence for one reason a flag fired.</summary>
     /// <param name="flag">The flag.</param>
     /// <param name="reason">Which of its reasons to word.</param>
@@ -85,14 +94,19 @@ public static class UiText
         var text = reason switch
         {
             FlagReason.AtOrBelowTarget =>
-                "At or below your target (" + GilText(flag.CurrentLowest) + " vs target " + GilText(flag.TargetPrice) + ")",
+                "At or below your target (now " + GilText(flag.CurrentLowest) + ", target " + GilText(flag.TargetPrice) + ")",
             FlagReason.BelowTypical =>
                 Num((int)Math.Round((flag.PercentBelowTypical ?? 0) * 100, MidpointRounding.AwayFromZero))
-                + "% below its usual price (usual " + GilText(flag.TypicalPrice)
-                + ", from " + Num(flag.TypicalDaysUsed) + (flag.TypicalDaysUsed == 1 ? " day" : " days") + ")",
+                + "% below its typical price of " + GilText(flag.TypicalPrice)
+                + ", from " + Num(flag.TypicalDaysUsed) + (flag.TypicalDaysUsed == 1 ? " day" : " days"),
             _ => string.Empty,
         };
-        return nameQuality ? text + ", " + (flag.Key.Quality == Quality.Hq ? "HQ" : "NQ") : text;
+        if (text.Length == 0)
+        {
+            return text;
+        }
+
+        return (nameQuality ? text + ", " + (flag.Key.Quality == Quality.Hq ? "HQ" : "NQ") : text) + ".";
     }
 
     /// <summary>The short form of a reason for the Flag column.</summary>
@@ -120,12 +134,12 @@ public static class UiText
     public static string NoteText(FlagNote note) => note.Kind switch
     {
         FlagNoteKind.ThinSales =>
-            "sells about " + (note.SalesPerDay ?? 0).ToString("0.#", CultureInfo.InvariantCulture)
-            + " a day; a low price may not mean much",
-        FlagNoteKind.Stale => "price data is " + AgeText(note.Age) + " old",
+            "Sells about " + (note.SalesPerDay ?? 0).ToString("0.#", CultureInfo.InvariantCulture)
+            + " a day, so a low price may not mean much.",
+        FlagNoteKind.Stale => "Price data is " + AgeWords(note.Age) + " old.",
         FlagNoteKind.NotEnoughHistory =>
-            "not enough history (" + Num(note.DaysFound ?? 0) + " of " + Num(note.DaysRequired ?? 0) + " days)",
-        FlagNoteKind.InGamePriceOnly => "price seen in game on " + note.WorldName + " only",
+            "Not enough history (" + Num(note.DaysFound ?? 0) + " of " + Num(note.DaysRequired ?? 0) + " days).",
+        FlagNoteKind.InGamePriceOnly => "Price seen in game on " + note.WorldName + " only.",
         _ => string.Empty,
     };
 
@@ -134,7 +148,7 @@ public static class UiText
     /// <param name="daysRequired">Days needed.</param>
     /// <returns>The text.</returns>
     public static string TypicalTooltip(int daysFound, int daysRequired)
-        => "needs " + Num(daysRequired) + (daysRequired == 1 ? " day" : " days") + " of history, has " + Num(daysFound);
+        => "Needs " + Num(daysRequired) + (daysRequired == 1 ? " day" : " days") + " of history; has " + Num(daysFound) + ".";
 
     /// <summary>
     /// The Current lowest column: the price, with "(in game, world)" when it came from a capture, and the quality first in
@@ -213,7 +227,7 @@ public static class UiText
         FetchFailureKind.Timeout => "No answer when asking for market data",
         FetchFailureKind.Refused => httpStatus is null
             ? "The market data request was refused"
-            : "The market data request was refused (HTTP " + Num(httpStatus.Value) + ")",
+            : "The market data request was refused (error " + Num(httpStatus.Value) + ")",
         FetchFailureKind.NoData => "No market data for it",
         FetchFailureKind.Format => "The market data reply could not be read",
         FetchFailureKind.Cancelled => "Cancelled",
@@ -475,14 +489,14 @@ public static class UiText
     /// <returns>The text.</returns>
     public static string PastSalesFailedTooltip(FetchFailureKind kind, int? httpStatus = null) => kind switch
     {
-        FetchFailureKind.Busy => "Market data busy, try again in a minute",
-        FetchFailureKind.Timeout => "No answer when asking for market data",
+        FetchFailureKind.Busy => "Market data busy, try again in a minute.",
+        FetchFailureKind.Timeout => "No answer when asking for market data.",
         FetchFailureKind.Refused => httpStatus is null
-            ? "The market data request was refused"
-            : "The market data request was refused (HTTP " + Num(httpStatus.Value) + ")",
-        FetchFailureKind.NoData => "No market data for it",
-        FetchFailureKind.Format => "The market data reply could not be read",
-        FetchFailureKind.Cancelled => "Cancelled",
+            ? "The market data request was refused."
+            : "The market data request was refused (error " + Num(httpStatus.Value) + ").",
+        FetchFailureKind.NoData => "No market data for it.",
+        FetchFailureKind.Format => "The market data reply could not be read.",
+        FetchFailureKind.Cancelled => "Cancelled.",
         _ => string.Empty,
     };
 

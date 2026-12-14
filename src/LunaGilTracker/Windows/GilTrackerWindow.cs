@@ -318,7 +318,9 @@ public sealed class GilTrackerWindow : Window
             : e.Kind == LedgerKind.GilChange
                 ? LedgerWindowText.Label(e.Label)
                 : LedgerWindowText.Kind(e.Kind);
-        return new RecentRow(GilFrontPage.DateText(e.At, now, _zone), text, e.GilDelta);
+        var date = GilFrontPage.DateText(e.At, now, _zone);
+        var items = ItemListPopup.Build(date, e, c => LedgerWindowText.ItemLineText(_names, c));
+        return new RecentRow(date, text, e.GilDelta, items);
     }
 
     private void Change(CharacterKey character, GilRange range, GilBucket bucket, GilViewKind view)
@@ -361,7 +363,8 @@ public sealed class GilTrackerWindow : Window
             if (clicked && Ranges[i] != range)
             {
                 range = Ranges[i];
-                bucket = BucketPicker.Coerce(range, bucket);
+                // Each range starts at its own bucket, so the chart does not depend on the range shown before.
+                bucket = BucketPicker.Default(range);
             }
         }
 
@@ -545,7 +548,20 @@ public sealed class GilTrackerWindow : Window
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(row.Date);
                 ImGui.TableNextColumn();
+                var cut = ImGui.CalcTextSize(row.Entry).X > ImGui.GetContentRegionAvail().X;
                 ImGui.TextUnformatted(row.Entry);
+                if (ImGui.IsItemHovered())
+                {
+                    if (row.Items is not null)
+                    {
+                        Tip.Items(row.Items, null);
+                    }
+                    else if (cut)
+                    {
+                        Tip.Show(row.Entry);
+                    }
+                }
+
                 ImGui.TableNextColumn();
                 if (row.GilDelta is > 0)
                 {
@@ -596,5 +612,5 @@ public sealed class GilTrackerWindow : Window
         bool RetainersKnown,
         int RetainerCount);
 
-    private sealed record RecentRow(string Date, string Entry, long? GilDelta);
+    private sealed record RecentRow(string Date, string Entry, long? GilDelta, ItemPopup? Items);
 }

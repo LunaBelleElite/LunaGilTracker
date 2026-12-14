@@ -210,7 +210,7 @@ public sealed class Plugin : IDalamudPlugin
         _settingsWindow = Step("settings window", () => new SettingsWindow(_config.Settings, SaveConfig, () => _config.Ledger, v => _config.Ledger = v, Log, () => _config.Theme, t => _config.Theme = t, WorldChoiceGetter(world, check),
             () => _ledger?.EvidenceSummaries() ?? Array.Empty<RowEvidenceSummary>(), () => _ledger?.DiscoveryLineCount() ?? 0,
             report is null ? null : report.Start, report is null ? null : () => report.Running, report is null ? null : () => report.Last,
-            alerts is null ? null : () => _ = alerts.TestAsync()));
+            alerts is null ? null : () => _ = alerts.TestAsync(), dir is null ? null : Path.Combine(dir, "themes")));
 
         if (check is not null && watch is not null && query is not null && names is not null && world is not null)
         {
@@ -443,7 +443,7 @@ public sealed class Plugin : IDalamudPlugin
             var mergeDialog = Step("ledger merge dialog", () => new LedgerMergeDialog(store, merge, current, Log, () => _config.Theme));
             if (editor is not null && mergeDialog is not null)
             {
-                _ledgerWindow = Step("ledger window", () => new LedgerWindow(store, market, names, _clock, current, editor, mergeDialog, Log, () => _config.Theme, service.RetainerSnapshots, snapshots is null ? null : snapshots.Read, service.ForgetRetainer, _config.Settings, SaveConfig));
+                _ledgerWindow = Step("ledger window", () => new LedgerWindow(store, market, names, _clock, current, editor, mergeDialog, Log, () => _config.Theme, service.RetainerSnapshots, service.ForgetRetainer, _config.Settings, SaveConfig));
                 AddWindow("ledger entry editor", editor);
                 AddWindow("ledger merge dialog", mergeDialog);
             }
