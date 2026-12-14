@@ -10,7 +10,6 @@ using LunaGilTracker.Core.Ledger.Abstractions;
 using LunaGilTracker.Core.Ledger.Balance;
 using LunaGilTracker.Core.Ledger.Model;
 using LunaGilTracker.Core.Ledger.Retainers;
-using LunaGilTracker.Core.Ledger.Review;
 using LunaGilTracker.Core.Theme;
 using LunaGilTracker.Core.Ui;
 using LunaGilTracker.Core.Ui.Tips;
@@ -26,7 +25,7 @@ namespace LunaGilTracker.Windows;
 /// </summary>
 public sealed class GilTrackerWindow : Window
 {
-    // Each reload reads the whole ledger, the gil snapshot file and the review queue. A change the user makes marks the page dirty
+    // Each reload reads the whole ledger and the gil snapshot file. A change the user makes marks the page dirty
     // (which reloads at once), so this is only the slow catch-up for entries the game records while the page is open.
     private const double RefreshSeconds = 10.0;
 
@@ -62,7 +61,6 @@ public sealed class GilTrackerWindow : Window
     private readonly Action _openPrices;
     private readonly Action _openSettings;
     private readonly Func<IReadOnlyList<RetainerSnapshot>>? _getRetainers;
-    private readonly ReviewDialog? _review;
     private readonly Func<LedgerSettings>? _getSettings;
 
     private IDisposable? _style;
@@ -90,7 +88,6 @@ public sealed class GilTrackerWindow : Window
     /// <param name="openPrices">Opens the price window.</param>
     /// <param name="openSettings">Opens the settings window.</param>
     /// <param name="getRetainers">Reads the stored retainer snapshots for the total wealth line, or null for none. Called on each refresh, never per frame.</param>
-    /// <param name="reviewDialog">The "needs a look" list the notice opens, or null for no notice.</param>
     /// <param name="getSettings">Reads the ledger settings, for the retainer visit gap; null uses the defaults.</param>
     public GilTrackerWindow(
         ILedgerStore store,
@@ -107,7 +104,6 @@ public sealed class GilTrackerWindow : Window
         Action openPrices,
         Action openSettings,
         Func<IReadOnlyList<RetainerSnapshot>>? getRetainers = null,
-        ReviewDialog? reviewDialog = null,
         Func<LedgerSettings>? getSettings = null)
         : base("Luna Gil Tracker###LunaGilTrackerGil")
     {
@@ -125,12 +121,7 @@ public sealed class GilTrackerWindow : Window
         _openPrices = openPrices;
         _openSettings = openSettings;
         _getRetainers = getRetainers;
-        _review = reviewDialog;
         _getSettings = getSettings;
-        if (_review is not null)
-        {
-            _review.Changed += () => _dirty = true;
-        }
 
         Size = new Vector2(760, 520);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -222,7 +213,6 @@ public sealed class GilTrackerWindow : Window
         if (data is not null)
         {
             DrawWealth(data);
-            DrawReviewNotice(data);
         }
 
         DrawControls(character);
@@ -270,9 +260,8 @@ public sealed class GilTrackerWindow : Window
             var recent = GilFrontPage.Recent(load.Revisions, character, series.WindowStart, now, GilFrontPage.RecentCount)
                 .Select(e => RowOf(e, now))
                 .ToArray();
-            var review = ReviewQueue.Build(load.Revisions, character, _zone);
             _data = new Loaded(
-                series, recent, RetainerGilView.Total(retainers), retainers.Any(r => r.Gil is not null), retainers.Count, review);
+                series, recent, RetainerGilView.Total(retainers), retainers.Any(r => r.Gil is not null), retainers.Count);
             _loadFailed = false;
         }
         catch (Exception ex)
@@ -320,25 +309,6 @@ public sealed class GilTrackerWindow : Window
         }
 
         Tip.Last(known ? RetainerTips.TotalWealth : data.RetainerCount > 0 ? RetainerTips.TotalWealthGilNotRead : RetainerTips.TotalWealthNoRetainer);
-    }
-
-    // A quiet, one-line notice. Muted text, no popup, no sound; it only opens the list when clicked.
-    private void DrawReviewNotice(Loaded data)
-    {
-        if (_review is null || data.Review.Count <= 0)
-        {
-            return;
-        }
-
-        var text = data.Review.Summary;
-        ImGui.PushStyleColor(ImGuiCol.Text, _theme.TextMuted);
-        var clicked = ImGui.Selectable(text + "##gilReviewNotice", false, ImGuiSelectableFlags.None, new Vector2(ImGui.CalcTextSize(text).X, 0f));
-        ImGui.PopStyleColor();
-        Tip.Last(RetainerTips.ReviewNotice);
-        if (clicked)
-        {
-            _review.Open();
-        }
     }
 
     private RecentRow RowOf(LedgerEntry e, DateTimeOffset now)
@@ -624,8 +594,7 @@ public sealed class GilTrackerWindow : Window
         IReadOnlyList<RecentRow> Recent,
         long RetainerTotal,
         bool RetainersKnown,
-        int RetainerCount,
-        ReviewQueueResult Review);
+        int RetainerCount);
 
     private sealed record RecentRow(string Date, string Entry, long? GilDelta);
 }

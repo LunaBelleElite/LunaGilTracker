@@ -79,6 +79,9 @@ public sealed class TrackerSettings
     /// <summary>UI state: the names of the Entries table columns that are hidden. Names that match no column are ignored.</summary>
     public List<string> EntriesHiddenColumns { get; set; } = new();
 
+    /// <summary>UI state: whether the ledger window leaves the "~" off figures that sum several entries.</summary>
+    public bool HideInferredMarkOnTotals { get; set; }
+
     /// <summary>Whether every watch entry also tracks every world the character can reach (an entry's own choice wins).</summary>
     public bool TrackAcrossWorlds { get; set; }
 

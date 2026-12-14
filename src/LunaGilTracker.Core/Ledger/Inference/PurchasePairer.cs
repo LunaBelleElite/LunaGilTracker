@@ -687,7 +687,7 @@ public sealed class PurchasePairer
             }
 
             // 2026-12-12 (was: Solid, notes NoGilSeen only): gil booked from the request's numbers with no change seen is a
-            // guess, and the field case showed it can count gil twice, so it is Inferred and goes on the review list.
+            // guess, and the field case showed it can count gil twice, so it is Inferred.
             var unseen = Build(p, -(unit * p.Quantity + (p.Tax ?? 0)), With(With(p.Notes, LedgerNote.NoGilSeen), LedgerNote.NeedsReview), Confidence.Inferred, now);
 
             // Late gil (2026-12-13): kept so the drop that carries this gil later settles this entry (SettleLate).

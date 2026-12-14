@@ -66,7 +66,7 @@ public enum LedgerNote : byte
     /// <summary>A gil change nothing claimed or labelled.</summary>
     Unexplained,
 
-    /// <summary>Not yet tagged: the user should take a look.</summary>
+    /// <summary>Written by the ledger for an entry nothing explained fully. Kept in ledger files and never shown (user decision 2026-12-13).</summary>
     NeedsReview,
 
     /// <summary>The game message row was verified before, and this entry's message disagreed with the gil change, so the row was demoted.</summary>

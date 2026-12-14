@@ -1,5 +1,4 @@
 using LunaGilTracker.Core.Ledger.Model;
-using LunaGilTracker.Core.Ledger.Review;
 using LunaGilTracker.Core.Models;
 
 namespace LunaGilTracker.Core.Ledger.Views;
@@ -514,7 +513,7 @@ public static class OtherGilViews
         var ordered = query.NewestFirst
             ? kept.OrderByDescending(e => e.At).ThenByDescending(e => e.Id)
             : kept.OrderBy(e => e.At).ThenBy(e => e.Id);
-        var rows = ordered.Select(e => new AllEntriesRow(e, ReviewQueue.NeedsLook(e))).ToArray();
+        var rows = ordered.Select(e => new AllEntriesRow(e)).ToArray();
         var adjustments = kept.Where(e => e.Kind == LedgerKind.Adjustment).ToArray();
         var known = kept.Where(e => LedgerKinds.CountsAsMadeOrSpent(e.Kind) && e.GilDelta is not null).ToArray();
         var spent = Saturating.Sum(known.Where(e => e.GilDelta < 0).Select(e => Saturating.Neg(e.GilDelta!.Value)));

@@ -1,12 +1,10 @@
-using LunaGilTracker.Core.Ledger.Review;
 using LunaGilTracker.Core.Ledger.Model;
 
 namespace LunaGilTracker.Core.Ledger.Views;
 
 /// <summary>One line of the All entries tab.</summary>
 /// <param name="Entry">The entry's current revision.</param>
-/// <param name="NeedsReview">True when the entry is on the review list (<see cref="ReviewQueue.NeedsLook"/>), the same rule the audit line counts: the needs-a-look note, a mismatch, a purchase or trade with no gil seen, or a large unexplained change. Changed 2026-12-12 (v0.5.1, OI-97); was the needs-a-look note alone.</param>
-public sealed record AllEntriesRow(LedgerEntry Entry, bool NeedsReview);
+public sealed record AllEntriesRow(LedgerEntry Entry);
 
 /// <summary>The All entries tab's data.</summary>
 /// <param name="Rows">Every live entry in range, ordered by time; deleted entries too when the view was built to include them.</param>
@@ -16,9 +14,8 @@ public sealed record AllEntriesRow(LedgerEntry Entry, bool NeedsReview);
 /// <param name="Net">Made minus spent.</param>
 /// <param name="AdjustmentCount">How many rows are adjustments.</param>
 /// <param name="Adjusted">Net gil of the adjustments; never part of the totals above.</param>
-/// <param name="NeedsReviewCount">How many rows need a look.</param>
 public sealed record AllEntriesView(
-    IReadOnlyList<AllEntriesRow> Rows, int EntryCount, long Made, long Spent, long Net, int AdjustmentCount, long Adjusted, int NeedsReviewCount);
+    IReadOnlyList<AllEntriesRow> Rows, int EntryCount, long Made, long Spent, long Net, int AdjustmentCount, long Adjusted);
 
 /// <summary>Builds the all-entries view.</summary>
 public static class AllEntriesViews
@@ -32,7 +29,7 @@ public static class AllEntriesViews
     /// </summary>
     /// <param name="revisions">Every revision.</param>
     /// <param name="query">Whose ledger, which range, which venue and which direction.</param>
-    /// <param name="includeDeleted">True to list deleted entries too, so they can be restored. They stay out of every count and total, and a deleted row is never marked as needing a look (ReviewQueue.NeedsLook is false for a deleted entry). Default false (added 2026-12-12 for the merged Entries tab).</param>
+    /// <param name="includeDeleted">True to list deleted entries too, so they can be restored. They stay out of every count and total. Default false (added 2026-12-12 for the merged Entries tab).</param>
     /// <returns>The view.</returns>
     public static AllEntriesView Build(IEnumerable<LedgerEntry> revisions, LedgerViewQuery query, bool includeDeleted = false)
     {
@@ -49,7 +46,7 @@ public static class AllEntriesViews
         var ordered = query.NewestFirst
             ? listed.OrderByDescending(e => e.At).ThenByDescending(e => e.Id)
             : listed.OrderBy(e => e.At).ThenBy(e => e.Id);
-        var rows = ordered.Select(e => new AllEntriesRow(e, ReviewQueue.NeedsLook(e))).ToArray();
+        var rows = ordered.Select(e => new AllEntriesRow(e)).ToArray();
 
         var adjustments = kept.Where(e => e.Kind == LedgerKind.Adjustment).ToArray();
         var known = kept.Where(e => LedgerKinds.CountsAsMadeOrSpent(e.Kind) && e.GilDelta is not null).ToArray();
@@ -62,8 +59,7 @@ public static class AllEntriesViews
             spent,
             Saturating.Add(made, Saturating.Neg(spent)),
             adjustments.Length,
-            Saturating.Sum(adjustments.Where(e => e.GilDelta is not null).Select(e => e.GilDelta!.Value)),
-            rows.Count(r => r.NeedsReview));
+            Saturating.Sum(adjustments.Where(e => e.GilDelta is not null).Select(e => e.GilDelta!.Value)));
     }
 
     private static bool IsOther(LedgerEntry e) =>

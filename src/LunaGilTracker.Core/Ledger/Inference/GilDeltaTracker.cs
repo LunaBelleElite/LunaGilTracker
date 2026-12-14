@@ -18,7 +18,7 @@ public sealed record GilClaim(Guid DeltaId, long Delta, DateTimeOffset At);
 /// Keeps the character's last known gil, turns each new reading into a signed change, holds each change for the
 /// <see cref="LedgerSettings.ExplainWindow"/> so a purchase, sale, vendor trade or transfer can claim it, and turns
 /// every change nobody claimed into a GilChange entry (labelled by <see cref="GilCauseLabeler"/>), except one the labeler
-/// put down to the summoning bell, which becomes an <see cref="LedgerKind.Adjustment"/> for review. A change taken as
+/// put down to the summoning bell, which becomes an <see cref="LedgerKind.Adjustment"/>, an untracked change. A change taken as
 /// the player's side of a retainer transfer becomes a <see cref="LedgerKind.Transfer"/> entry, handed out by the next
 /// <see cref="Resolve"/> or <see cref="CharacterLoggedOut"/>. Time is always passed in. Not thread-safe: the ledger
 /// service calls it from one place.
@@ -426,7 +426,7 @@ public sealed class GilDeltaTracker
         {
             // OI-76 (2026-12-12, user ruling; was: a GilChange labelled Retainer from the bell context, counted as made or
             // spent): a change at the summoning bell that no retainer move, transfer message or claimer paired is most likely a
-            // transfer, so it is an Untracked change on the review list, counted nowhere until the user tags it. The labeler
+            // transfer, so it is an Untracked change, counted nowhere. The labeler
             // still says Retainer; only what is booked here differs.
             if (label.Basis == LabelBasis.Context && label.Label == GilLabel.Retainer)
             {

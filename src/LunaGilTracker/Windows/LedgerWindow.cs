@@ -11,7 +11,6 @@ using LunaGilTracker.Core.Ledger.Accounting;
 using LunaGilTracker.Core.Ledger.Balance;
 using LunaGilTracker.Core.Ledger.Model;
 using LunaGilTracker.Core.Ledger.Retainers;
-using LunaGilTracker.Core.Ledger.Review;
 using LunaGilTracker.Core.Ledger.Storage;
 using LunaGilTracker.Core.Ledger.Views;
 using LunaGilTracker.Core.Models;
@@ -31,8 +30,8 @@ namespace LunaGilTracker.Windows;
 /// </summary>
 internal static class LedgerWindowText
 {
-    /// <summary>The mark shown next to inferred entries and in front of numbers that include inferred entries.</summary>
-    public const string InferredMarker = "~";
+    /// <summary>The mark shown next to inferred entries and, unless hidden, in front of totals that include inferred entries.</summary>
+    public const string InferredMarker = InferredMark.Text;
 
     /// <summary>Tooltip for the mark on one inferred entry.</summary>
     public const string InferredEntryTooltip = "Inferred: worked out from indirect signals, not confirmed by the game. The amount may be approximate.";
@@ -367,7 +366,7 @@ internal static class LedgerWindowText
         null => "Other",
         GilLabel.CompanyChest => "Company chest",
         GilLabel.ChocoboTaxi => "Chocobo taxi",
-        GilLabel.UntrackedChange => ReviewText.UntrackedLabel,
+        GilLabel.UntrackedChange => EntryKindRules.UntrackedLabel,
         GilLabel l => l.ToString(),
     };
 
@@ -408,7 +407,6 @@ internal static class LedgerWindowText
         LedgerNote.ProbableCause => "probable cause",
         LedgerNote.MergedFrom => "merged from another ledger",
         LedgerNote.Unexplained => "unexplained",
-        LedgerNote.NeedsReview => "Needs a look",
         LedgerNote.MessageDemoted => "message row no longer trusted",
         _ => note.ToString(),
     };
@@ -416,7 +414,7 @@ internal static class LedgerWindowText
     /// <summary>The notes of an entry as one line.</summary>
     /// <param name="entry">The entry.</param>
     /// <returns>The text; empty when there are no notes.</returns>
-    public static string Notes(LedgerEntry entry) => string.Join("; ", entry.Notes.Select(Note));
+    public static string Notes(LedgerEntry entry) => string.Join("; ", LedgerNotes.Shown(entry).Select(Note));
 
     /// <summary>A time in the player's local time zone.</summary>
     /// <param name="at">The instant.</param>
@@ -429,13 +427,6 @@ internal static class LedgerWindowText
     /// <returns>The text.</returns>
     public static string SignedGil(long? value) =>
         value is null ? UiText.GilText(null) : (value.Value > 0 ? "+" : string.Empty) + UiText.GilText(value);
-
-    /// <summary>Gil text with the inferred mark in front when any inferred entry is included.</summary>
-    /// <param name="value">The amount.</param>
-    /// <param name="inferredCount">How many inferred entries it includes.</param>
-    /// <returns>The text.</returns>
-    public static string WithMark(long? value, int inferredCount) =>
-        (inferredCount > 0 ? InferredMarker : string.Empty) + UiText.GilText(value);
 
     /// <summary>The tooltip for a number that includes inferred entries.</summary>
     /// <param name="inferredCount">How many inferred entries.</param>
@@ -567,6 +558,7 @@ public sealed class LedgerWindow : Window
     private readonly PendingEdit<int> _pendingInts = new();
     private bool _newestFirst = true;
     private bool _showDeleted;
+    private bool _hideTotalMark;
     private readonly TrackerSettings? _settings;
     private readonly Action? _saveSettings;
     private HashSet<EntryColumn> _hiddenColumns;
@@ -610,8 +602,8 @@ public sealed class LedgerWindow : Window
     /// <param name="getRetainers">Reads the stored retainer snapshots for the Retainers tab, or null for none. Called once per rebuild, never per frame.</param>
     /// <param name="getReadings">Reads one character's stored gil readings for the audit line, or null for none (then no audit line is drawn). Called once per rebuild, never per frame.</param>
     /// <param name="forgetRetainer">Forgets a stored retainer of the logged-in character once the player has confirmed it, or null to offer no such menu.</param>
-    /// <param name="settings">Holds the Entries table's sort and hidden columns, or null to remember neither.</param>
-    /// <param name="saveSettings">Saves the settings after the sort or the columns change, or null.</param>
+    /// <param name="settings">Holds the Entries table's sort and hidden columns and the Hide ~ on totals choice, or null to remember none.</param>
+    /// <param name="saveSettings">Saves the settings after one of those choices changes, or null.</param>
     public LedgerWindow(
         ILedgerStore store,
         Func<MarketLookup> market,
@@ -631,6 +623,7 @@ public sealed class LedgerWindow : Window
     {
         _settings = settings;
         _saveSettings = saveSettings;
+        _hideTotalMark = settings?.HideInferredMarkOnTotals ?? false;
         _hiddenColumns = EntriesColumns.Hidden(settings?.EntriesHiddenColumns);
         (_entrySort, _entrySortDescending) =
             EntriesColumns.SavedSort(settings?.EntriesSortColumn, settings?.EntriesSortDescending ?? false, _hiddenColumns);
@@ -928,6 +921,20 @@ public sealed class LedgerWindow : Window
 
         Tip.Last(LedgerTips.ShowDeleted);
 
+        ImGui.SameLine();
+        var hideMark = _hideTotalMark;
+        if (ImGui.Checkbox("Hide ~ on totals", ref hideMark))
+        {
+            _hideTotalMark = hideMark;
+            if (_settings is not null)
+            {
+                _settings.HideInferredMarkOnTotals = hideMark;
+                _saveSettings?.Invoke();
+            }
+        }
+
+        Tip.Last(LedgerTips.HideTotalMark);
+
         if (snap.ReadOnly)
         {
             ImGui.BeginDisabled();
@@ -1152,11 +1159,6 @@ public sealed class LedgerWindow : Window
             if (e.Confidence == Confidence.Inferred)
             {
                 status.Add("inferred");
-            }
-
-            if (r.NeedsReview)
-            {
-                status.Add(LedgerWindowText.Note(LedgerNote.NeedsReview));
             }
 
             var number = numbers.TryGetValue(e.Id, out var n) ? n : 0;
@@ -1547,11 +1549,11 @@ public sealed class LedgerWindow : Window
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(r.BoughtUnits.ToString(CultureInfo.InvariantCulture));
         ImGui.TableNextColumn();
-        InferredCell(LedgerWindowText.WithMark(r.Spent, r.InferredCount), r.InferredCount, r.InferredGil);
+        InferredCell(r.Spent, r.InferredCount, r.InferredGil);
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(r.SoldUnits.ToString(CultureInfo.InvariantCulture));
         ImGui.TableNextColumn();
-        InferredCell(LedgerWindowText.WithMark(r.Made, r.InferredCount), r.InferredCount, r.InferredGil);
+        InferredCell(r.Made, r.InferredCount, r.InferredGil);
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(r.CraftedUnits.ToString(CultureInfo.InvariantCulture));
         ImGui.TableNextColumn();
@@ -1559,7 +1561,7 @@ public sealed class LedgerWindow : Window
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(UiText.GilText(r.AvgSalePrice));
         ImGui.TableNextColumn();
-        InferredCell(LedgerWindowText.WithMark(r.Profit, r.InferredCount), r.InferredCount, r.InferredGil);
+        InferredCell(r.Profit, r.InferredCount, r.InferredGil);
         ImGui.TableNextColumn();
         DrawVsMarket(r);
         ImGui.TableNextColumn();
@@ -1754,9 +1756,10 @@ public sealed class LedgerWindow : Window
             + LedgerWindowText.MarketTooltip + "\n" + string.Join("\n", lines.Take(20)));
     }
 
-    private static void InferredCell(string text, int inferredCount, long inferredGil)
+    // A By item or By day total: it can sum several entries, so the mark on it can be hidden.
+    private void InferredCell(long? value, int inferredCount, long inferredGil)
     {
-        ImGui.TextUnformatted(text);
+        ImGui.TextUnformatted(InferredMark.Total(value, inferredCount, _hideTotalMark));
         if (inferredCount > 0 && ImGui.IsItemHovered())
         {
             Tip.Show(LedgerWindowText.InferredTotalTooltip(inferredCount, inferredGil));
@@ -1880,7 +1883,7 @@ public sealed class LedgerWindow : Window
         }
     }
 
-    private static void DrawPerDay(Snapshot snap)
+    private void DrawPerDay(Snapshot snap)
     {
         ImGui.TextDisabled(LedgerWindowText.DayZoneNote + TimeZoneInfo.Local.DisplayName);
         if (snap.Days.Count == 0)
@@ -1911,11 +1914,11 @@ public sealed class LedgerWindow : Window
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(d.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
                 ImGui.TableNextColumn();
-                InferredCell(LedgerWindowText.WithMark(d.Spent, d.InferredCount), d.InferredCount, d.InferredGil);
+                InferredCell(d.Spent, d.InferredCount, d.InferredGil);
                 ImGui.TableNextColumn();
-                InferredCell(LedgerWindowText.WithMark(d.Made, d.InferredCount), d.InferredCount, d.InferredGil);
+                InferredCell(d.Made, d.InferredCount, d.InferredGil);
                 ImGui.TableNextColumn();
-                InferredCell(LedgerWindowText.WithMark(d.Net, d.InferredCount), d.InferredCount, d.InferredGil);
+                InferredCell(d.Net, d.InferredCount, d.InferredGil);
                 ImGui.TableNextColumn();
                 ImGui.TextUnformatted(LedgerWindowText.SignedGil(d.OtherNet));
                 if (d.OtherByLabel.Count > 0 && ImGui.IsItemHovered())
@@ -2202,14 +2205,7 @@ public sealed class LedgerWindow : Window
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(line.Venue);
         ImGui.TableNextColumn();
-        if (line.Row.NeedsReview)
-        {
-            ImGui.TextColored(WarnColor, line.Status);
-        }
-        else
-        {
-            ImGui.TextUnformatted(line.Status);
-        }
+        ImGui.TextUnformatted(line.Status);
 
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(line.Qty);

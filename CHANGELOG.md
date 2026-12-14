@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.0.0 - 2026-12-13
+
+- New: a "Hide ~ on totals" box on the ledger window, next to "Show deleted". Tick it to take the ~ off the By item and By day totals. Single entries keep theirs, and pointing at a total still tells you how many inferred entries it holds.
+- The "needs a look" notice and its list are gone, along with the "Needs a look" status and the "entries need a look" count on the audit line.
+- You can still edit, delete and restore any entry. You can no longer tag an untracked change as seen, or turn it into a labelled entry. If you want it counted, delete it and add a manual entry instead.
+- Your stored entries and your gil figures haven't changed. The CSV notes column no longer lists NeedsReview.
+
 ## 1.4.0.0 - 2026-12-13
 
 - Changed: Made vs spent and Crafted profit are now line graphs instead of bars. Each adds up across the range you pick, starting at zero on the left and filling to the right, like your balance.

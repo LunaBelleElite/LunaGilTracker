@@ -1,7 +1,6 @@
 using System.Globalization;
 using LunaGilTracker.Core.Ledger.Balance;
 using LunaGilTracker.Core.Ledger.Model;
-using LunaGilTracker.Core.Ledger.Review;
 using LunaGilTracker.Core.Ledger.Views;
 
 namespace LunaGilTracker.Core.Ledger.Accounting;
@@ -17,9 +16,6 @@ public enum GilAccountingProblemKind
 
     /// <summary>A gil change entry with gil but no label at all.</summary>
     Unlabelled,
-
-    /// <summary>An automatic entry whose gil could not be reconciled (unexplained, mismatched or never seen) that is not on the review list.</summary>
-    NotListed,
 
     /// <summary>A gil change says it was labelled from a game message, but no unused message of that id was seen near it.</summary>
     MessageReused,
@@ -67,7 +63,7 @@ public sealed record GilAccountingReport(IReadOnlyList<GilAccountingProblem> Pro
 /// <summary>
 /// The gil accounting invariants, checked over one character's ledger and the gil readings around it. Pure. The guarantee it
 /// states: every gil the character's purse gained or lost between two readings is accounted for by exactly one entry (a
-/// retainer transfer included, as a Transfer entry), every recorded change is labelled or listed for review, and no game
+/// retainer transfer included, as a Transfer entry), every recorded gil change is labelled, and no game
 /// message explains more than once or more than it said.
 /// </summary>
 public static class GilAccounting
@@ -167,14 +163,6 @@ public static class GilAccounting
             {
                 problems.Add(new GilAccountingProblem(GilAccountingProblemKind.UnobservedGil, e.At, gil, e.Id, e.LogMessageId,
                     "gil booked with no gil change seen for it"));
-            }
-
-            var unreconciled = unseen || e.Notes.Contains(LedgerNote.GilMismatch)
-                || ((e.Label == GilLabel.Unexplained || e.Notes.Contains(LedgerNote.Unexplained)) && Saturating.Abs(gil) >= ReviewQueue.UnexplainedFloor);
-            if (unreconciled && !ReviewQueue.NeedsLook(e))
-            {
-                problems.Add(new GilAccountingProblem(GilAccountingProblemKind.NotListed, e.At, gil, e.Id, e.LogMessageId,
-                    "an unreconciled entry that is not on the review list"));
             }
         }
     }

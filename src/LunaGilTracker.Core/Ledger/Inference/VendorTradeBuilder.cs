@@ -575,7 +575,7 @@ public sealed class VendorTradeBuilder
         }
 
         // 2026-12-12 (was: Solid for a verified row, NoGilSeen only): a total booked with no gil change seen is a guess that
-        // can count gil twice, so it is Inferred and goes on the review list.
+        // can count gil twice, so it is Inferred.
         var unseen = !exact && outcome == LedgerNote.NoGilSeen;
         if (unseen)
         {

@@ -8,7 +8,6 @@ using LunaGilTracker.Core.Ledger.Balance;
 using LunaGilTracker.Core.Ledger.Evidence;
 using LunaGilTracker.Core.Ledger.Model;
 using LunaGilTracker.Core.Ledger.Retainers;
-using LunaGilTracker.Core.Ledger.Review;
 using LunaGilTracker.Core.Ledger.Storage;
 using LunaGilTracker.Core.Ledger.Views;
 using LunaGilTracker.Core.Settings;
@@ -682,7 +681,7 @@ public static class DiagnosticReport
         foreach (var r in rows.OrderByDescending(r => r.Entry.At).ThenByDescending(r => r.Number).Take(MaxEntries))
         {
             var e = r.Entry;
-            var status = e.Deleted ? "deleted" : ReviewQueue.NeedsLook(e) ? "needs-a-look" : "ok";
+            var status = e.Deleted ? "deleted" : "ok";
             s.Append('#').Append(r.Number.ToString(Inv)).Append(' ').Append(Short(r.CharacterIndex))
                 .Append(" at=").Append(Time(e.At))
                 .Append(" kind=").Append(e.Kind.ToString())

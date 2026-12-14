@@ -1,11 +1,16 @@
 using LunaGilTracker.Core.Ledger.Model;
-using LunaGilTracker.Core.Ledger.Review;
 
 namespace LunaGilTracker.Core.Ui;
 
 /// <summary>How the ledger window words an entry's kind and decides which entries are "other gil". Pure.</summary>
 public static class EntryKindRules
 {
+    /// <summary>The label shown for gil the plugin could not explain.</summary>
+    public const string UntrackedLabel = "Untracked change";
+
+    /// <summary>What an untracked change means.</summary>
+    public const string UntrackedMeaning = "Gil changed in a way the plugin could not explain.";
+
     /// <summary>What a transfer shows when it carries no reason.</summary>
     public const string TransferFallback = "Gil moved to or from a retainer";
 
@@ -22,6 +27,12 @@ public static class EntryKindRules
         LedgerKind.Transfer => "Transfer",
         _ => "Manual",
     };
+
+    /// <summary>The words for an untracked change.</summary>
+    /// <param name="detail">The entry's reason, or null.</param>
+    /// <returns>What it means, then the reason in brackets when there is one, such as which retainer.</returns>
+    public static string UntrackedText(string? detail) =>
+        UntrackedMeaning + (string.IsNullOrWhiteSpace(detail) ? string.Empty : " (" + detail.Trim() + ")");
 
     /// <summary>
     /// Whether an entry is other gil rather than a trade: a gil change, a transfer, or a manual entry with no item. The same
@@ -48,7 +59,7 @@ public static class EntryKindRules
         ArgumentNullException.ThrowIfNull(labelText);
         return entry.Kind switch
         {
-            LedgerKind.Adjustment => ReviewText.What(entry.Kind, entry.Reason),
+            LedgerKind.Adjustment => UntrackedText(entry.Reason),
             LedgerKind.Transfer => string.IsNullOrWhiteSpace(entry.Reason) ? TransferFallback : entry.Reason.Trim(),
             LedgerKind.GilChange => labelText(entry.Label),
             LedgerKind.Manual when entry.ItemId is null => labelText(entry.Label),

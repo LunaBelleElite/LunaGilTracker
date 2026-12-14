@@ -1,6 +1,6 @@
 namespace LunaGilTracker.Core.Ui.Tips;
 
-/// <summary>Plain-language tooltip texts for the retainer gil list, the total wealth line and the "needs a look" list, one constant per control or figure.</summary>
+/// <summary>Plain-language tooltip texts for the retainer gil list and the total wealth line, one constant per control or figure.</summary>
 public static class RetainerTips
 {
     /// <summary>The Retainers tab of the ledger window.</summary>
@@ -49,46 +49,4 @@ public static class RetainerTips
 
     /// <summary>The total wealth line on the front page, when retainers have been seen but none has a readable gil yet.</summary>
     public const string TotalWealthGilNotRead = "The plugin has seen a retainer but could not read its gil yet, so this is only your own gil. Gil is read while a retainer is open.";
-
-    /// <summary>The gentle notice on the front page.</summary>
-    public const string ReviewNotice = "Entries the plugin could not explain, such as gil changed while it was not watching. Click to look and tag untracked changes; edit others in the ledger window.";
-
-    /// <summary>The Date column of the needs-a-look list.</summary>
-    public const string ReviewColDate = "When the plugin noticed the change, in your time zone.";
-
-    /// <summary>The Amount column of the needs-a-look list.</summary>
-    public const string ReviewColAmount = "How much the gil changed, yours or a retainer's. A dash means the amount is not known.";
-
-    /// <summary>The What column of the needs-a-look list.</summary>
-    public const string ReviewColWhat = "Why this entry is on the list, with the reason in brackets, such as which retainer it was.";
-
-    /// <summary>The Tag it column of the needs-a-look list.</summary>
-    public const string ReviewColTag = "Choose what this change was. The entry leaves the list once you tag it.";
-
-    /// <summary>The reason field of a row in the needs-a-look list.</summary>
-    public const string ReviewReason = "A short note saved with the change so you can see later why you tagged it. It is required.";
-
-    /// <summary>The label picker of a row in the needs-a-look list.</summary>
-    public const string ReviewLabelPicker = "What the gil was for. Only the Label button uses this choice.";
-
-    /// <summary>The Acknowledge button.</summary>
-    public const string ReviewAcknowledge = "Keeps this as an untracked change and takes it off the list. The amount stays as it is.";
-
-    /// <summary>The Label button.</summary>
-    public const string ReviewLabel = "Turns this into a gil change with the label picked beside it and takes it off the list. The amount then counts as made or spent.";
-
-    /// <summary>The Manual button.</summary>
-    public const string ReviewManual = "Turns this into a manual entry with no label and takes it off the list. The amount then counts as made or spent.";
-
-    /// <summary>The Label and Manual buttons of an untracked change in a retainer.</summary>
-    public const string ReviewRetainerOnlyAcknowledge = "This is gil in a retainer, not your own, so it can only be acknowledged. It never counts as made or spent.";
-
-    /// <summary>The tag buttons of an entry that is not an untracked change.</summary>
-    public const string ReviewNotTaggable = "Only an untracked change can be tagged here. Other entries can be edited in the ledger window.";
-
-    /// <summary>The tag buttons while the reason is blank.</summary>
-    public const string ReviewNeedsReason = "Type a short reason first. Every tag needs one.";
-
-    /// <summary>The Close button of the needs-a-look list.</summary>
-    public const string ReviewClose = "Closes this list. Closing it changes nothing.";
 }

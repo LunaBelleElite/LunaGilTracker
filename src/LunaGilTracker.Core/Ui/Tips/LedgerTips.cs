@@ -21,6 +21,9 @@ public static class LedgerTips
     /// <summary>The show-deleted checkbox.</summary>
     public const string ShowDeleted = "Also lists deleted entries on the Entries tab, marked as deleted, so you can restore them.";
 
+    /// <summary>The hide-the-mark-on-totals checkbox.</summary>
+    public const string HideTotalMark = "Hides the ~ on By item and By day totals that include inferred entries. Single entries keep it, and hovering a total still shows the count.";
+
     /// <summary>The add-entry button.</summary>
     public const string AddEntry = "Add an entry by hand, for gil or items the plugin did not catch.";
 
@@ -162,7 +165,7 @@ public static class LedgerTips
     public const string ColItemBought = "How many units you bought in this range.";
 
     /// <summary>By item column: Spent.</summary>
-    public const string ColItemSpent = "The gil you spent buying this item. A mark in front means some of these entries were worked out indirectly.";
+    public const string ColItemSpent = "The gil you spent buying this item. A ~ in front means some entries were worked out indirectly; Hide ~ on totals removes it.";
 
     /// <summary>By item column: Sold.</summary>
     public const string ColItemSold = "How many units you sold in this range.";
@@ -301,7 +304,7 @@ public static class LedgerTips
     public const string ColAllWhat = "The item involved, or the label a gil change was given. An adjustment says it is gil the plugin could not explain.";
 
     /// <summary>All entries column: Status.</summary>
-    public const string ColAllStatus = "Who made the entry, if not captured automatically; whether it was worked out indirectly; and whether it needs a look, by review list rules.";
+    public const string ColAllStatus = "Who made the entry, if not captured automatically, and whether it was worked out indirectly.";
 
     /// <summary>All entries totals: entry count.</summary>
     public const string AllTotalsCount = "How many entries are counted, adjustments and transfers included. A deleted entry is listed only with Show deleted on, and is never counted.";
@@ -319,7 +322,7 @@ public static class LedgerTips
     public const string AllTotalsAdjusted = "The net gil of untracked changes the plugin could not explain. It corrects your balance but is never counted as made or spent.";
 
     /// <summary>The one audit line under the ledger banner (added 2026-12-12).</summary>
-    public const string AuditLine = "Gaps between gil readings since your first entry that your entries explain exactly, plus entries needing a look. Capture off leaves a gap. Transfers count; retainer gil does not.";
+    public const string AuditLine = "Gaps between gil readings since your first entry that your entries explain exactly. Capture off leaves a gap. Transfers count; retainer gil does not.";
 
     // ----- Rewards tab -----
 

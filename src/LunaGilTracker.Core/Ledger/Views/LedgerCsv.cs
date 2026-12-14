@@ -153,7 +153,7 @@ public static class LedgerCsv
             e.LabelBasis?.ToString() ?? string.Empty,
             e.Source.ToString(),
             e.Confidence.ToString(),
-            string.Join(';', e.Notes.Select(n => n.ToString())),
+            string.Join(';', LedgerNotes.Shown(e).Select(n => n.ToString())),
             Guard(e.Reason ?? string.Empty),
             e.GroupId?.ToString("D", inv) ?? string.Empty,
             string.Join(';', e.Components.Select(c => $"{c.ItemId.ToString(inv)}:{c.Quality}:{c.Quantity.ToString(inv)}")),

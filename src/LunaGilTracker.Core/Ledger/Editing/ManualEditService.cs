@@ -65,19 +65,6 @@ public sealed record LedgerEdit(
         new(entry.At, entry.ItemId, entry.Quality, entry.Quantity, entry.UnitPrice, entry.Tax, entry.GilDelta, entry.Venue, entry.Label);
 }
 
-/// <summary>How an untracked change is resolved.</summary>
-public enum AdjustmentResolution
-{
-    /// <summary>Keep it an adjustment, drop the needs-review note: the user has seen it.</summary>
-    Acknowledge,
-
-    /// <summary>Make it a gil change with a label from the manual pick-list.</summary>
-    AsGilChange,
-
-    /// <summary>Make it a manual entry with no label.</summary>
-    AsManual,
-}
-
 /// <summary>The outcome of a manual ledger operation.</summary>
 /// <param name="Succeeded">True when the revision was written.</param>
 /// <param name="Message">A player-readable reason when it was refused; null on success.</param>
@@ -98,11 +85,8 @@ public sealed class ManualEditService
     /// <summary>The message shown when a ledger is read-only.</summary>
     public const string ReadOnlyMessage = "This ledger was written by a newer LunaGilTracker and cannot be changed.";
 
-    /// <summary>The refusal when a retainer's untracked change is tagged as a gil change or a manual entry.</summary>
-    public const string RetainerOnlyAcknowledgeMessage = "A retainer's untracked change can only be acknowledged: that gil is in the retainer, not yours.";
-
     /// <summary>The refusal when an edit would change where an untracked change happened (on a retainer or not).</summary>
-    public const string AdjustmentVenueMessage = "Where an untracked change happened cannot be changed: acknowledge it, tag it or delete it instead.";
+    public const string AdjustmentVenueMessage = "Where an untracked change happened cannot be changed. If it is wrong, delete it instead.";
 
     /// <summary>The refusal when an edit would give a transfer an item, a price, a tax or another venue.</summary>
     public const string TransferFieldsMessage = "A transfer only moves gil: its item, price, tax and where it happened cannot be changed.";
@@ -187,8 +171,8 @@ public sealed class ManualEditService
             return EditResult.Fail(TimeFixedMessage);
         }
 
-        // Sweep L6 (2026-12-12): moving an untracked change on or off a retainer would sidestep the retainer-only
-        // Acknowledge rule (and move it in or out of the player's balance), so its venue is fixed.
+        // Sweep L6 (2026-12-12): moving an untracked change on or off a retainer would move it in or out of the player's
+        // balance, so its venue is fixed.
         if (current.Kind == LedgerKind.Adjustment && changes.Venue != current.Venue)
         {
             return EditResult.Fail(AdjustmentVenueMessage);
@@ -291,66 +275,6 @@ public sealed class ManualEditService
             Reason = reason!.Trim(),
             RecordedAt = _clock.UtcNow,
         });
-    }
-
-    /// <summary>
-    /// Tags an untracked change (an <see cref="LedgerKind.Adjustment"/> entry) by writing a new revision that drops its
-    /// needs-review note. The amount, time and item fields are not touched. The revision is user-owned like any edit. The
-    /// reason is required.
-    /// </summary>
-    /// <param name="character">The ledger the entry is in.</param>
-    /// <param name="id">The entry.</param>
-    /// <param name="resolution">What it becomes: still an adjustment (acknowledged), a gil change with a label, or a manual entry.</param>
-    /// <param name="label">For <see cref="AdjustmentResolution.AsGilChange"/> only: a label from the manual pick-list. Ignored otherwise.</param>
-    /// <param name="reason">Why; must not be blank.</param>
-    /// <returns>The written revision, or why it was refused.</returns>
-    public EditResult ResolveAdjustment(CharacterKey character, Guid id, AdjustmentResolution resolution, GilLabel? label, string? reason)
-    {
-        var (current, refusal) = Find(character, id, reason);
-        if (current is null)
-        {
-            return EditResult.Fail(refusal!);
-        }
-
-        if (current.Deleted)
-        {
-            return EditResult.Fail("This entry is deleted. Restore it before tagging it.");
-        }
-
-        if (current.Kind != LedgerKind.Adjustment)
-        {
-            return EditResult.Fail("Only an untracked change can be tagged this way.");
-        }
-
-        // 2026-12-12 (OI-64, ruling): gil sitting in a retainer is never the player's income, so a retainer's untracked
-        // change can only be acknowledged; tagging it would put the retainer's gil into the player's made or spent.
-        if (current.Venue == LedgerVenue.Retainer && resolution != AdjustmentResolution.Acknowledge)
-        {
-            return EditResult.Fail(RetainerOnlyAcknowledgeMessage);
-        }
-
-        if (resolution == AdjustmentResolution.AsGilChange && (label is null || !GilLabels.IsManual(label.Value)))
-        {
-            return EditResult.Fail("Pick a label from the list: Teleport, Repair, Vendor, Reward, Mail or Other.");
-        }
-
-        var next = current with
-        {
-            Revision = current.Revision + 1,
-            Notes = current.Notes.Where(n => n != LedgerNote.NeedsReview).ToList(),
-            Source = current.Source == LedgerSource.Auto ? LedgerSource.AutoEdited : current.Source,
-            Confidence = Confidence.Solid,
-            Reason = reason!.Trim(),
-            RecordedAt = _clock.UtcNow,
-        };
-        next = resolution switch
-        {
-            AdjustmentResolution.Acknowledge => next with { LabelBasis = LabelBasis.User },
-            AdjustmentResolution.AsGilChange => next with { Kind = LedgerKind.GilChange, Label = label, LabelBasis = LabelBasis.User },
-            AdjustmentResolution.AsManual => next with { Kind = LedgerKind.Manual, Label = null, LabelBasis = null },
-            _ => throw new ArgumentOutOfRangeException(nameof(resolution), resolution, "Not a defined resolution."),
-        };
-        return Write(character, next);
     }
 
     /// <summary>Every revision of an entry, oldest first.</summary>

@@ -23,7 +23,7 @@ public enum EntryColumn
     /// <summary>Where it happened.</summary>
     Venue,
 
-    /// <summary>Who made it and whether it needs a look.</summary>
+    /// <summary>Who made it and whether it was inferred.</summary>
     Status,
 
     /// <summary>How many units.</summary>

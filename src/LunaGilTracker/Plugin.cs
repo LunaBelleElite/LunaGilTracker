@@ -464,12 +464,6 @@ public sealed class Plugin : IDalamudPlugin
             }
         }
 
-        // The quiet "needs a look" list: resolves untracked-change entries through the same edit service as the ledger.
-        var reviewDialog = edit is null
-            ? null
-            : Step("review dialog", () => new ReviewDialog(edit, store, current, TimeZoneInfo.Local, Log, () => _config.Theme));
-        AddWindow("review dialog", reviewDialog);
-
         if (snapshots is not null && names is not null)
         {
             _gilWindow = Step(
@@ -489,7 +483,6 @@ public sealed class Plugin : IDalamudPlugin
                     TogglePrices,
                     OpenSettings,
                     service.RetainerSnapshots,
-                    reviewDialog,
                     () => _config.Ledger));
         }
 
