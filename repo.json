@@ -3,7 +3,7 @@
     "Author": "LunaBelleElite",
     "Name": "Luna Gil Tracker",
     "InternalName": "LunaGilTracker",
-    "AssemblyVersion": "1.5.0.0",
+    "AssemblyVersion": "1.6.0.0",
     "Description": "Price history, a sale watch list and a gil ledger for the market board. Data provided by Universalis.",
     "Punchline": "Price history, a sale watch list and a gil ledger for the market board.",
     "Tags": [
@@ -20,10 +20,10 @@
     "IsHide": false,
     "IsTestingExclusive": false,
     "DownloadCount": 0,
-    "LastUpdate": 1797221103,
-    "Changelog": "- New: a \"Hide ~ on totals\" box on the ledger window, next to \"Show deleted\". Tick it to take the ~ off the By item and By day totals. Single entries keep theirs, and pointing at a total still tells you how many inferred entries it holds.\n- The \"needs a look\" notice and its list are gone, along with the \"Needs a look\" status and the \"entries need a look\" count on the audit line.\n- You can still edit, delete and restore any entry. You can no longer tag an untracked change as seen, or turn it into a labelled entry. If you want it counted, delete it and add a manual entry instead.\n- Your stored entries and your gil figures haven't changed. The CSV notes column no longer lists NeedsReview.",
-    "DownloadLinkInstall": "https://github.com/LunaBelleElite/LunaGilTracker/releases/download/ver-1.5.0.0/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/LunaBelleElite/LunaGilTracker/releases/download/ver-1.5.0.0/latest.zip",
-    "DownloadLinkTesting": "https://github.com/LunaBelleElite/LunaGilTracker/releases/download/ver-1.5.0.0/latest.zip"
+    "LastUpdate": 1797268675,
+    "Changelog": "- New: point at a sale or purchase of several items, in Recent entries or the ledger's Entries tab, to see every item, one per line. Very long lists split into two columns.\n- Many tooltips are reworded in plainer language, and some that were wrong are corrected.\n- More things explain themselves when you point at them: the ~ marks, \"at least\" and \"at most\" figures, text that's cut off or greyed, and the across-worlds trend.\n- You can now hide the \"#\" column on the ledger's Entries tab, like any other column. At least one column always stays on screen.\n- The \"Columns\" button now says \"Show columns\" and how many are showing. It gets an outline when some are hidden.\n- The \"Audit: ... intervals balanced\" line is gone from the ledger window. The check itself still runs for the diagnostic report.\n- Fixed: on light themes such as Parchment and Burgundy leather, table headings, tabs and the title bar are readable now.\n- New: \"My themes\" in Settings, under Appearance. Save your colours by name, then load or delete them later. They're small text files in a themes folder, so resetting your settings keeps them.\n- New: on the ledger window, point at text that's cut off to read all of it.\n- Fixed: the gil graphs could look different depending on which range you'd viewed before. Each range now starts the same way every time.\n- Fixed: the dates under the graphs are clearer for a week by the hour, and for months from two different years.\n- The lines in every table are stronger, so it's easier to tell the columns apart.\n- \"General pot\" on the Crafted profit tab is now \"Other trading\".\n- On the gil graph, \"Closing balance\" is now \"Gil at end\".\n- Fixed: some popups didn't wrap or showed two at once, and a few messages were missing capitals or full stops.",
+    "DownloadLinkInstall": "https://github.com/LunaBelleElite/LunaGilTracker/releases/download/ver-1.6.0.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/LunaBelleElite/LunaGilTracker/releases/download/ver-1.6.0.0/latest.zip",
+    "DownloadLinkTesting": "https://github.com/LunaBelleElite/LunaGilTracker/releases/download/ver-1.6.0.0/latest.zip"
   }
 ]
