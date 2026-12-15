@@ -153,6 +153,17 @@ public static class LedgerCodec
         return new MonthDecode(LedgerDecodeOutcome.Ok, header, entries, skipped, format);
     }
 
+    /// <summary>One revision as a single line without a newline, the same line a month file holds.</summary>
+    /// <param name="revision">The revision; its own character is not written.</param>
+    /// <returns>The line text.</returns>
+    internal static string EncodeRevisionLine(LedgerEntry revision) => Write(w => WriteEntry(w, revision));
+
+    /// <summary>Reads one revision line without throwing.</summary>
+    /// <param name="row">The line text.</param>
+    /// <param name="character">The owner stamped onto the revision.</param>
+    /// <returns>The revision, or null when the line is unreadable.</returns>
+    internal static LedgerEntry? DecodeRevisionLine(string row, CharacterKey character) => ReadEntry(row, character);
+
     /// <summary>Builds the retainer file's text.</summary>
     /// <param name="snapshots">The snapshots.</param>
     /// <returns>The file text.</returns>

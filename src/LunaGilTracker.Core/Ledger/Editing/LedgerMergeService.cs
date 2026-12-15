@@ -171,7 +171,7 @@ public sealed class LedgerMergeService
 
     private static LedgerEntry Current(IEnumerable<LedgerEntry> revisions) => LedgerRevisions.Latest(revisions);
 
-    private static (long At, LedgerKind Kind, uint? ItemId, LunaGilTracker.Core.Models.Quality? Quality, int Quantity, long? Gil) Facts(LedgerEntry e) =>
+    internal static (long At, LedgerKind Kind, uint? ItemId, LunaGilTracker.Core.Models.Quality? Quality, int Quantity, long? Gil) Facts(LedgerEntry e) =>
         (e.At.UtcTicks / TimeSpan.TicksPerSecond, e.Kind, e.ItemId, e.Quality, e.Quantity, e.GilDelta);
 
     private static MergePlan Refused(CharacterKey source, CharacterKey target, string why) =>

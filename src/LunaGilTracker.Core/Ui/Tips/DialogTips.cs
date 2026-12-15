@@ -207,6 +207,56 @@ public static class DialogTips
     /// <summary>The close button.</summary>
     public const string MergeClose = "Closes this window without merging anything further.";
 
+    // ---- Sync dialog (ver-1.10.0.0-dev; shown on the sync dialog's controls and preview lines) ----
+
+    /// <summary>The export button.</summary>
+    public const string SyncExport = "Saves the ledgers it can read, with full history and gil readings, as one sync file in the export folder. A read-only (newer-version) ledger is left out.";
+
+    /// <summary>The list of sync files.</summary>
+    public const string SyncFileList = "Sync files in the export folder, newest first. Copy the other computer's file into that folder, then pick it here.";
+
+    /// <summary>The refresh button.</summary>
+    public const string SyncRefresh = "Looks in the export folder again for sync files.";
+
+    /// <summary>The entries-to-add line.</summary>
+    public const string SyncEntriesToAdd = "Entries in the file that this ledger does not have yet. They are added, with their history.";
+
+    /// <summary>The duplicates line.</summary>
+    public const string SyncDuplicates = "Entries this ledger already holds, including look-alikes with the same time, item and gil. They are skipped.";
+
+    /// <summary>The entries-that-gain-an-edit line.</summary>
+    public const string SyncExtended = "Entries this ledger already has that gain an edit or a delete made on the other computer, including corrections its own sync made.";
+
+    /// <summary>The months line.</summary>
+    public const string SyncMonths = "Which months of the ledger get new lines. Months are counted by world clock time (UTC).";
+
+    /// <summary>The edited-on-both-computers line.</summary>
+    public const string SyncConflicts = "Entries edited on both computers. The newer edit is kept and written as a new step in the entry's history.";
+
+    /// <summary>The untracked-changes-removed line.</summary>
+    public const string SyncRemoved = "Untracked changes that the other computer's entries explain in full. They are marked deleted, not erased, so you can restore them.";
+
+    /// <summary>The untracked-changes-reduced line.</summary>
+    public const string SyncReduced = "Untracked changes that the other computer's entries explain in part. Each is lowered to the gil that is still unexplained.";
+
+    /// <summary>The untracked-changes-left line.</summary>
+    public const string SyncLeft = "Untracked changes that were looked at and not touched. They are not an error.";
+
+    /// <summary>The retainer untracked-changes line.</summary>
+    public const string SyncRetainerLeft = "Retainer untracked changes that exist on one computer only. They are counted and left alone.";
+
+    /// <summary>The gil-readings line.</summary>
+    public const string SyncReadings = "Gil readings in the file that this computer does not have. They are added in time order.";
+
+    /// <summary>The reason box.</summary>
+    public const string SyncReason = "Why you are syncing. It is added to each entry the sync itself changes, and the Import button stays off until you write one.";
+
+    /// <summary>The import button.</summary>
+    public const string SyncImport = "Adds what the file holds, and removes or lowers untracked changes its entries explain, after a safety copy. Importing again changes nothing; there is no undo.";
+
+    /// <summary>The close button.</summary>
+    public const string SyncClose = "Closes this window without importing anything further.";
+
     // ---- Editor picker options (2026-12-12, v0.6.1 tips pass; shown on each option row of the What happened, Where and Label pickers) ----
 
     /// <summary>The Bought option of the What happened picker.</summary>

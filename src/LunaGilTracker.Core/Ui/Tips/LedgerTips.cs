@@ -37,6 +37,9 @@ public static class LedgerTips
     /// <summary>The merge button.</summary>
     public const string MergeLedgers = "Opens a window to copy the entries of an old ledger into another ledger.";
 
+    /// <summary>The sync button.</summary>
+    public const string SyncLedgers = "Opens a window to save a sync file for your other computer, or to bring in the file that computer made.";
+
     // ----- Tabs -----
 
     /// <summary>

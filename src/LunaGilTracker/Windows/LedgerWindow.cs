@@ -467,6 +467,7 @@ public sealed class LedgerWindow : Window
     private readonly Func<CharacterKey?> _currentCharacter;
     private readonly LedgerEntryEditor _editor;
     private readonly LedgerMergeDialog _mergeDialog;
+    private readonly LedgerSyncDialog? _syncDialog;
     private readonly IPluginLog _log;
 
     private CharacterKey? _chosen;
@@ -520,6 +521,7 @@ public sealed class LedgerWindow : Window
     /// <param name="forgetRetainer">Forgets a stored retainer of the logged-in character once the player has confirmed it, or null to offer no such menu.</param>
     /// <param name="settings">Holds the Entries table's sort and hidden columns and the Hide ~ on totals choice, or null to remember none.</param>
     /// <param name="saveSettings">Saves the settings after one of those choices changes, or null.</param>
+    /// <param name="syncDialog">The two-computer sync dialog, or null to offer no sync button.</param>
     public LedgerWindow(
         ILedgerStore store,
         Func<MarketLookup> market,
@@ -533,7 +535,8 @@ public sealed class LedgerWindow : Window
         Func<IReadOnlyList<RetainerSnapshot>>? getRetainers = null,
         Action<Guid>? forgetRetainer = null,
         TrackerSettings? settings = null,
-        Action? saveSettings = null)
+        Action? saveSettings = null,
+        LedgerSyncDialog? syncDialog = null)
         : base("Luna Gil Tracker: Ledger###LGTLedger")
     {
         _settings = settings;
@@ -556,6 +559,12 @@ public sealed class LedgerWindow : Window
         _forgetRetainer = forgetRetainer;
         _editor.Changed += MarkDirty;
         _mergeDialog.Changed += MarkDirty;
+        _syncDialog = syncDialog;
+        if (_syncDialog is not null)
+        {
+            _syncDialog.Changed += MarkDirty;
+        }
+
         Size = new Vector2(980, 560);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(640, 320), MaximumSize = new Vector2(4000, 4000) };
@@ -884,6 +893,32 @@ public sealed class LedgerWindow : Window
             if (snap.ReadOnly)
             {
                 ImGui.EndDisabled();
+            }
+        }
+
+        if (_syncDialog is not null)
+        {
+            ImGui.SameLine();
+            if (snap.ReadOnly)
+            {
+                ImGui.BeginDisabled();
+            }
+
+            try
+            {
+                if (ImGui.Button(SyncDialogText.OpenButton))
+                {
+                    _syncDialog.Open();
+                }
+
+                Tip.Last(LedgerTips.SyncLedgers);
+            }
+            finally
+            {
+                if (snap.ReadOnly)
+                {
+                    ImGui.EndDisabled();
+                }
             }
         }
 

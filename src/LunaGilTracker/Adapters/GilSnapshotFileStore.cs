@@ -5,6 +5,7 @@ using LunaGilTracker.Core.Ledger.Abstractions;
 using LunaGilTracker.Core.Ledger.Balance;
 using LunaGilTracker.Core.Ledger.Model;
 using LunaGilTracker.Core.Ledger.Storage;
+using LunaGilTracker.Core.Ledger.Sync;
 
 namespace LunaGilTracker.Adapters;
 
@@ -117,6 +118,98 @@ public sealed class GilSnapshotFileStore : IGilSnapshotStore
                 _states.Remove(snapshot.Character);
             }
 
+            return false;
+        }
+    }
+
+    /// <inheritdoc />
+    public bool MergeIn(CharacterKey character, IReadOnlyList<GilSnapshot> snapshots)
+    {
+        try
+        {
+            lock (_lock)
+            {
+                var path = PathOf(character);
+                var text = AtomicFile.ReadOrNull(path);
+                var existing = new List<GilSnapshot>();
+                if (text is not null)
+                {
+                    var decoded = GilSnapshotCodec.Decode(text, character);
+                    if (decoded.Outcome == LedgerDecodeOutcome.NewerFormat)
+                    {
+                        StateOf(character).ReadOnly = true;
+                        LogOnce("newer", null, GilSnapshotCodec.FileName + " is a newer format; it is read-only");
+                        return false;
+                    }
+
+                    if (decoded.Outcome == LedgerDecodeOutcome.Corrupt)
+                    {
+                        // Nothing in it can be kept, so it is set aside as Append does, and the merged readings start the file again.
+                        SetAside(character, path);
+                    }
+                    else
+                    {
+                        if (decoded.SkippedLines > 0)
+                        {
+                            // The rewrite below would drop the unreadable lines; keep them in a .bad copy first.
+                            AtomicFile.CopyToBad(path, _clock.UtcNow);
+                        }
+
+                        existing.AddRange(decoded.Snapshots);
+                    }
+                }
+
+                var wanted = snapshots.Select(s => s with { Character = character }).ToList();
+                if (SnapshotUnion.Missing(existing, wanted).Count == 0)
+                {
+                    return true;
+                }
+
+                AtomicFile.Write(path, GilSnapshotCodec.Encode(SnapshotUnion.Merge(existing, wanted)));
+                var state = StateOf(character);
+                state.Checked = true;
+                state.HasHealthyFile = true;
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            LogOnce("merge", ex, "could not merge into " + GilSnapshotCodec.FileName);
+            lock (_lock)
+            {
+                _states.Remove(character);
+            }
+
+            return false;
+        }
+    }
+
+    /// <inheritdoc />
+    public bool BackupSnapshots(CharacterKey character, string tag)
+    {
+        try
+        {
+            lock (_lock)
+            {
+                var path = PathOf(character);
+                if (!File.Exists(path))
+                {
+                    return true;
+                }
+
+                var wanted = path + "." + tag;
+                for (var n = 2; File.Exists(wanted); n++)
+                {
+                    wanted = path + "." + tag + "-" + n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                }
+
+                File.Copy(path, wanted);
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            LogOnce("backup", ex, "could not copy " + GilSnapshotCodec.FileName + " before a sync");
             return false;
         }
     }

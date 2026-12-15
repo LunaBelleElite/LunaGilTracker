@@ -21,6 +21,24 @@ public static class OptionTips
         _ => null,
     };
 
+    /// <summary>The tip for a line of the sync dialog's preview.</summary>
+    /// <param name="kind">The kind of line.</param>
+    /// <returns>The tip text, or null for a refusal, which already explains itself.</returns>
+    public static string? SyncLine(SyncDialogText.PreviewLineKind kind) => kind switch
+    {
+        SyncDialogText.PreviewLineKind.EntriesToAdd => DialogTips.SyncEntriesToAdd,
+        SyncDialogText.PreviewLineKind.Duplicates => DialogTips.SyncDuplicates,
+        SyncDialogText.PreviewLineKind.Extended => DialogTips.SyncExtended,
+        SyncDialogText.PreviewLineKind.Conflicts => DialogTips.SyncConflicts,
+        SyncDialogText.PreviewLineKind.Removed => DialogTips.SyncRemoved,
+        SyncDialogText.PreviewLineKind.Reduced => DialogTips.SyncReduced,
+        SyncDialogText.PreviewLineKind.Left => DialogTips.SyncLeft,
+        SyncDialogText.PreviewLineKind.RetainerLeft => DialogTips.SyncRetainerLeft,
+        SyncDialogText.PreviewLineKind.Readings => DialogTips.SyncReadings,
+        SyncDialogText.PreviewLineKind.Months => DialogTips.SyncMonths,
+        _ => null,
+    };
+
     /// <summary>The tip for an entry kind the editor offers when adding an entry.</summary>
     /// <param name="kind">The kind.</param>
     /// <returns>The tip text, or null for a kind the editor does not offer.</returns>

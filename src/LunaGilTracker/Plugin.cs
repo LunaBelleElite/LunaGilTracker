@@ -20,6 +20,7 @@ using LunaGilTracker.Core.Ledger.Editing;
 using LunaGilTracker.Core.Ledger.Evidence;
 using LunaGilTracker.Core.Ledger.Inference;
 using LunaGilTracker.Core.Ledger.Model;
+using LunaGilTracker.Core.Ledger.Sync;
 using LunaGilTracker.Core.Ledger.Views;
 using LunaGilTracker.Core.Ipc;
 using LunaGilTracker.Core.Scope;
@@ -486,11 +487,17 @@ public sealed class Plugin : IDalamudPlugin
         {
             var editor = Step("ledger entry editor", () => new LedgerEntryEditor(edit, store, names, _clock, Log, () => _config.Theme));
             var mergeDialog = Step("ledger merge dialog", () => new LedgerMergeDialog(store, merge, current, Log, () => _config.Theme));
+            // The sync dialog needs the gil snapshot store; without it the ledger window simply has no sync button.
+            var syncDialog = snapshots is null
+                ? null
+                : Step("ledger sync dialog", () => new LedgerSyncDialog(
+                    store, new SyncExportService(store, snapshots, _clock), new SyncImportService(store, snapshots, _clock), _clock, Log, () => _config.Theme));
             if (editor is not null && mergeDialog is not null)
             {
-                _ledgerWindow = Step("ledger window", () => new LedgerWindow(store, market, names, _clock, current, editor, mergeDialog, Log, () => _config.Theme, service.RetainerSnapshots, service.ForgetRetainer, _config.Settings, SaveConfig));
+                _ledgerWindow = Step("ledger window", () => new LedgerWindow(store, market, names, _clock, current, editor, mergeDialog, Log, () => _config.Theme, service.RetainerSnapshots, service.ForgetRetainer, _config.Settings, SaveConfig, syncDialog));
                 AddWindow("ledger entry editor", editor);
                 AddWindow("ledger merge dialog", mergeDialog);
+                AddWindow("ledger sync dialog", syncDialog);
             }
         }
 

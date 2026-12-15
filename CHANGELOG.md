@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.10.0.1 - 2026-12-15
+
+- New: sync your ledger between two computers. (1.10.0.0 was never released, so this is the first version with it.) If you play the same character on two PCs, each one has only the gil it saw. The ledger window has a **Sync with another computer** button: save a sync file on one computer, copy it to the other, and import it there. Do it both ways and both ledgers end up the same. Export a fresh file just before importing, and import only the newest one.
+- Before anything changes, the import shows what it would add, skip and fix, asks for a reason, and keeps a safety copy of the ledger months and gil readings it touches. Importing the same file twice changes nothing.
+- An "untracked change" that was only the gil you earned on your other computer is removed or made smaller, and you can restore it.
+- Not synced: retainers' records, settings, the watch list and price history. Playing the same character on both computers at the same time isn't supported.
+- Both computers need this version or newer. A sync file from a newer version is refused with a note to update first, and sync files from older formats still import.
+
+## 1.10.0.0 - 2026-12-15
+
+- New: sync your ledger between two computers. If you play the same character on two PCs, each one has only the gil it saw. The ledger window has a **Sync with another computer** button: save a sync file on one computer, copy it to the other, and import it there. Do it both ways and both ledgers end up the same. Export a fresh file just before importing, and import only the newest one.
+- Before anything changes, the import shows what it would add, skip and fix, asks for a reason, and keeps a safety copy of the ledger months and gil readings it touches. Importing the same file twice changes nothing.
+- An "untracked change" that was only the gil you earned on your other computer is removed or made smaller, and you can restore it.
+- Not synced: retainers' records, settings, the watch list and price history. Playing the same character on both computers at the same time isn't supported.
+
 ## 1.9.0.2 - 2026-12-15
 
 - Updated the shared library my plugins use; nothing you will notice changes.

@@ -64,6 +64,11 @@ read when you open them. If you dismiss one, right-click it on the Retainers tab
 and choose Forget, so its gil stops counting. Earlier points on the gil graph can
 drop too.
 
+If you play the same character on two computers, the **Sync with another computer**
+button on the ledger window saves one file on the first and imports it on the second,
+then the other way round, so both ledgers match. It shows what it would change and
+makes a safety copy first. It doesn't sync retainers' records, settings or the watch list.
+
 In the ledger you pick which columns show. Point at a sale of several items, or
 at text that's cut off, to read all of it.
 
