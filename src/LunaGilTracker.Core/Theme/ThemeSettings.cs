@@ -1,14 +1,9 @@
 namespace LunaGilTracker.Core.Theme;
 
-/// <summary>The stored theme choice: a preset plus per-slot colour overrides. Plain and mutable so the host's loader can fill it.</summary>
-public sealed class ThemeSettings
+/// <summary>
+/// Gil Tracker's name for the shared library's theme settings. Settings files name this type, so it keeps this name and
+/// namespace and adds no members and no attributes.
+/// </summary>
+public sealed class ThemeSettings : LunaPluginsLibrary.Theme.ThemeSettings
 {
-    /// <summary>The id of the preset the look starts from.</summary>
-    public string PresetId { get; set; } = ThemePresets.DefaultId;
-
-    /// <summary>Colours that replace the preset's, keyed by slot name, each a packed 0xAABBGGRR value.</summary>
-    public Dictionary<string, uint> Overrides { get; set; } = new();
-
-    /// <summary>A fresh default each time (the host loader populates existing objects, so this must never be shared).</summary>
-    public static ThemeSettings Default => new();
 }

@@ -70,8 +70,11 @@ at text that's cut off, to read all of it.
 ## Colour it your way
 
 There are six colour themes, and you can change any colour. In `/lgt config`,
-under **Appearance**, save your own by name and load it again after a settings
-reset.
+on the **Appearance** tab, save your own by name and load it again after a settings
+reset. The same tab has a **Colour vision** choice (Standard, Red-green or
+Blue-yellow) that picks gain and loss colours that are easier to tell apart; all my
+plugins share it. Saved themes sit in one folder that my plugins using the same theme code
+share, so deleting one there deletes it for all of them.
 
 ## What it won't do
 
@@ -82,6 +85,7 @@ aren't imported. It only supports the global client.
 
 Your history and ledger are files in the plugin's config folder, next to a small
 note of what you checked in the last few minutes, so a restart doesn't ask again.
+Saved themes are the exception: they're in `pluginConfigs\LunaThemes`.
 
 Data provided by Universalis.
 Price requests go to [universalis.app](https://universalis.app). They carry item
@@ -99,7 +103,7 @@ Players upload that data, so a listing can be gone by the time you get there.
 ## Something not working right?
 
 [Open an issue](https://github.com/LunaBelleElite/LunaGilTracker/issues). In
-`/lgt config`, **Create diagnostic report** writes a text file to attach. Read it
+`/lgt config`, under **Diagnostic report**, **Create diagnostic report** writes a text file to attach. Read it
 first: it hides the names the plugin knows, but it can miss others. Nothing is sent
 for you.
 
@@ -112,3 +116,7 @@ Luna Gil Tracker is free software under the GNU Affero General Public License
 version 3, which you'll find in the `LICENSE` file. Copyright 2026
 LunaBelleElite. It isn't affiliated with or endorsed by Square Enix. Final Fantasy
 is a trademark of Square Enix.
+
+The theme code and settings gear come from my own
+[LunaPluginsLibrary](https://github.com/LunaBelleElite/LunaPluginsLibrary), also
+AGPL-3.0.

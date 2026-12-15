@@ -2,7 +2,8 @@ using Dalamud.Configuration;
 using LunaGilTracker.Core.Ledger.Model;
 using LunaGilTracker.Core.Ledger.Balance;
 using LunaGilTracker.Core.Settings;
-using LunaGilTracker.Core.Theme;
+using LunaPluginsLibrary.Theme;
+using ThemeSettings = LunaGilTracker.Core.Theme.ThemeSettings;
 
 namespace LunaGilTracker;
 

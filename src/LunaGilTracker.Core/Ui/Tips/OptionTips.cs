@@ -1,5 +1,5 @@
 using LunaGilTracker.Core.Ledger.Model;
-using LunaGilTracker.Core.Theme;
+using LunaPluginsLibrary.Theme;
 
 namespace LunaGilTracker.Core.Ui.Tips;
 

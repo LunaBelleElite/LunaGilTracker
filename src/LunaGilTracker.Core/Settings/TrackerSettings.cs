@@ -94,9 +94,6 @@ public sealed class TrackerSettings
     /// <summary>Requests one Check may send before it asks to confirm (1 to 25).</summary>
     public int RequestCeiling { get; set; } = BackfillSettings.DefaultRequestCeiling;
 
-    /// <summary>Largest number of entries one history request may ask for (500 to 100000); not shown in the window.</summary>
-    public int MaxEntriesToReturn { get; set; } = BackfillSettings.DefaultMaxEntriesToReturn;
-
     /// <summary>How far a check looks for other worlds: the home region, or every data center Data Center Travel reaches.</summary>
     public TravelReachKind ReachKind { get; set; } = TravelReachKind.CrossDataCenter;
 
@@ -117,7 +114,6 @@ public sealed class TrackerSettings
         FetchPastSales = FetchPastSales,
         HistoryDays = HistoryDays,
         RequestCeiling = RequestCeiling,
-        MaxEntriesToReturn = MaxEntriesToReturn,
         ReachKind = ReachKind,
     };
 

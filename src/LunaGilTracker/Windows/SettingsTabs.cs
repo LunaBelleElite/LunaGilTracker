@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Text;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
-using Dalamud.Interface.Windowing;
 using Dalamud.Plugin.Services;
 using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Ledger.Evidence;
@@ -13,17 +12,18 @@ using LunaGilTracker.Core.Settings;
 using LunaGilTracker.Core.Theme;
 using LunaGilTracker.Core.Ui;
 using LunaGilTracker.Core.Ui.Tips;
-using TipHelper = LunaGilTracker.Windows.Theme.Tip;
-using LunaGilTracker.Windows.Theme;
+using LunaPluginsLibrary.Ui;
+using TipHelper = LunaPluginsLibrary.Ui.Tip;
+using ThemeSettings = LunaGilTracker.Core.Theme.ThemeSettings;
 
 namespace LunaGilTracker.Windows;
 
 /// <summary>
-/// Edits the <see cref="TrackerSettings"/> values. Every change is repaired with
-/// <see cref="SettingsRepair"/> and then saved through the supplied action. Changes apply on the
-/// next evaluation and never trigger a fetch.
+/// The General and Diagnostic report tabs of the settings window. General edits the <see cref="TrackerSettings"/> and ledger
+/// values: every change is repaired with <see cref="SettingsRepair"/> and then saved through the supplied action. Changes
+/// apply on the next evaluation and never trigger a fetch.
 /// </summary>
-public sealed class SettingsWindow : Window
+public sealed class SettingsTabs
 {
     private static readonly string[] JudgeByNames = { SettingsLabels.JudgeByOwnScope, SettingsLabels.JudgeByDataCenter };
 
@@ -34,7 +34,6 @@ public sealed class SettingsWindow : Window
     private readonly Action<LedgerSettings> _setLedger;
     private readonly IPluginLog _log;
     private readonly Func<ThemeSettings>? _getTheme;
-    private readonly Action<ThemeSettings>? _setTheme;
     private readonly Func<IReadOnlyList<WorldChoice>>? _getWorldChoices;
     private readonly Func<IReadOnlyList<RowEvidenceSummary>>? _getEvidence;
     private readonly Func<int>? _getDiscoveryCount;
@@ -42,16 +41,6 @@ public sealed class SettingsWindow : Window
     private string[] _evidenceLines = Array.Empty<string>();
     private string _evidenceVerified = string.Empty;
     private ThemeSettings _fallbackTheme = new();
-    private IDisposable? _styleScope;
-    private bool _themeDirty;
-    private bool _pasteFailed;
-    private readonly ThemeLibrary? _themes;
-    private IReadOnlyList<string> _themeNames = Array.Empty<string>();
-    private long _themeNamesAt = long.MinValue;
-    private string _themeName = string.Empty;
-    private string _themeChosen = string.Empty;
-    private string _themeDeleteArmed = string.Empty;
-    private string _themeNote = string.Empty;
     private readonly PendingEdit<int> _pendingInts = new();
     private readonly PendingEdit<double> _pendingDoubles = new();
     private readonly PendingEdit<string> _pendingTexts = new();
@@ -64,28 +53,26 @@ public sealed class SettingsWindow : Window
     private DiagnosticWriteResult? _reportResult;
     private string? _reportStatus;
 
-    /// <summary>Creates the window, closed.</summary>
+    /// <summary>Makes the contents of the two tabs.</summary>
     /// <param name="settings">The live settings object to edit in place.</param>
     /// <param name="save">Persists the settings; called after each change.</param>
     /// <param name="getLedger">Reads the current ledger settings (read afresh each frame, never cached).</param>
-    /// <param name="setLedger">Stores new ledger settings in the configuration; the window then calls <paramref name="save"/>.</param>
+    /// <param name="setLedger">Stores new ledger settings in the configuration; the tab then calls <paramref name="save"/>.</param>
     /// <param name="log">The plugin log.</param>
-    /// <param name="getTheme">Reads the stored theme settings, read afresh each frame; when null the window uses a default theme held in the window itself.</param>
-    /// <param name="setTheme">Stores new theme settings in the configuration; the window then calls <paramref name="save"/> once the change settles.</param>
+    /// <param name="getTheme">Reads the stored theme settings, read afresh each frame; when null a default theme held here is used.</param>
     /// <param name="getWorldChoices">Reads the worlds the default-world combo offers (the same list the add box uses). It must make no request and should return the same list reference until something changes; when null or empty the combo is disabled and reads "Log in to pick a world".</param>
     /// <param name="getEvidence">Reads the row evidence summaries for the read-only "Gil message rows" section; it must be cheap (the service hands back a copy it already holds) and should return the same list reference until something changes. When null the section shows no rows.</param>
     /// <param name="getDiscoveryCount">Reads how many discovery log lines the logged-in character has; only the count, never the lines. When null the count reads 0.</param>
-    /// <param name="startReport">Starts a diagnostic report with the player's note (made off the draw thread); false when one is already running. When null the Diagnostic report section is not drawn.</param>
+    /// <param name="startReport">Starts a diagnostic report with the player's note (made off the draw thread); false when one is already running. When null the Diagnostic report tab draws nothing, and the plugin does not add it.</param>
     /// <param name="reportRunning">True while a report is being made; the button is disabled and the working text shown meanwhile.</param>
     /// <param name="lastReport">The newest finished report's result (where it went, or why it failed), or null.</param>
     /// <param name="testAlert">Sends a sample price alert through the switches that are on; when null the button is not drawn.</param>
-    public SettingsWindow(TrackerSettings settings, Action save, Func<LedgerSettings> getLedger, Action<LedgerSettings> setLedger, IPluginLog log,
-        Func<ThemeSettings>? getTheme = null, Action<ThemeSettings>? setTheme = null,
+    public SettingsTabs(TrackerSettings settings, Action save, Func<LedgerSettings> getLedger, Action<LedgerSettings> setLedger, IPluginLog log,
+        Func<ThemeSettings>? getTheme = null,
         Func<IReadOnlyList<WorldChoice>>? getWorldChoices = null,
         Func<IReadOnlyList<RowEvidenceSummary>>? getEvidence = null, Func<int>? getDiscoveryCount = null,
         Func<string?, bool>? startReport = null, Func<bool>? reportRunning = null, Func<DiagnosticWriteResult?>? lastReport = null,
-        Action? testAlert = null, string? themesFolder = null)
-        : base("Luna Gil Tracker: settings###LGTSettings")
+        Action? testAlert = null)
     {
         _settings = settings;
         _save = save;
@@ -93,7 +80,6 @@ public sealed class SettingsWindow : Window
         _setLedger = setLedger;
         _log = log;
         _getTheme = getTheme;
-        _setTheme = setTheme;
         _getWorldChoices = getWorldChoices;
         _getEvidence = getEvidence;
         _getDiscoveryCount = getDiscoveryCount;
@@ -101,47 +87,20 @@ public sealed class SettingsWindow : Window
         _reportRunning = reportRunning;
         _lastReport = lastReport;
         _testAlert = testAlert;
-        _themes = themesFolder is null ? null : new ThemeLibrary(themesFolder);
-        Size = new System.Numerics.Vector2(520, 560);
-        SizeCondition = ImGuiCond.FirstUseEver;
-        SizeConstraints = new WindowSizeConstraints { MinimumSize = new System.Numerics.Vector2(360, 300), MaximumSize = new System.Numerics.Vector2(4000, 4000) };
     }
 
-    /// <summary>Forgets a pending "Confirm delete", so reopening the window needs both clicks again.</summary>
-    public override void OnClose() => _themeDeleteArmed = string.Empty;
+    /// <summary>Draws the General tab. Never throws; a failure is logged once.</summary>
+    public void DrawGeneral() => Guarded(DrawSections);
 
-    /// <summary>Pushes the ledger style before the window begins, so the title bar is themed too.</summary>
-    public override void PreDraw()
-    {
-        _styleScope?.Dispose();
-        _styleScope = null;
-        try
-        {
-            _styleScope = LedgerStyle.Push(ThemeResolver.Resolve(CurrentTheme()));
-        }
-        catch (Exception ex)
-        {
-            if (!_drawFailureLogged)
-            {
-                _drawFailureLogged = true;
-                _log.Error("[LGT] Settings window theme push failed: {Error}", LogScrub.Error(ex));
-            }
-        }
-    }
+    /// <summary>Draws the Diagnostic report tab. Never throws; a failure is logged once.</summary>
+    public void DrawDiagnostics() => Guarded(DrawReport);
 
-    /// <summary>Pops the ledger style pushed in <see cref="PreDraw"/>.</summary>
-    public override void PostDraw()
-    {
-        _styleScope?.Dispose();
-        _styleScope = null;
-    }
-
-    /// <summary>Draws the window. Never throws; a failure is logged once.</summary>
-    public override void Draw()
+    // The library would log a failed tab without the plugin's [LGT] prefix or the message, so errors are caught and scrubbed here.
+    private void Guarded(Action draw)
     {
         try
         {
-            DrawInner();
+            draw();
         }
         catch (Exception ex)
         {
@@ -153,9 +112,9 @@ public sealed class SettingsWindow : Window
         }
     }
 
-    private void DrawInner()
+    private void DrawSections()
     {
-        var muted = ThemeResolver.Resolve(CurrentTheme()).TextMuted;
+        var muted = LedgerThemes.Resolve(CurrentTheme()).TextMuted;
         ImGui.PushStyleColor(ImGuiCol.Text, muted);
         try
         {
@@ -166,44 +125,57 @@ public sealed class SettingsWindow : Window
             ImGui.PopStyleColor();
         }
 
-        DrawAppearance();
-
-        ImGui.Separator(); ImGui.TextUnformatted(SettingsLabels.OnSaleHeading);
-        IntRow(SettingsLabels.MedianWindowDays, SettingsLabels.MedianWindowDaysId, _settings.MedianWindowDays, _defaults.MedianWindowDays, v => _settings.MedianWindowDays = v, SettingsTips.MedianWindowDays);
-        IntRow(SettingsLabels.MinDays, SettingsLabels.MinDaysId, _settings.MinDays, _defaults.MinDays, v => _settings.MinDays = v, SettingsTips.MinDays);
-        DrawMinDaysWarning();
-        DoubleRow(SettingsLabels.PercentBelow, SettingsLabels.PercentBelowId, _settings.PercentBelow * 100, _defaults.PercentBelow * 100, "%", v => _settings.PercentBelow = v / 100, SettingsTips.PercentBelow);
-        DoubleRow(SettingsLabels.ThinSalesPerDay, SettingsLabels.ThinSalesPerDayId, _settings.ThinSalesPerDay, _defaults.ThinSalesPerDay, "", v => _settings.ThinSalesPerDay = v, SettingsTips.ThinSalesPerDay);
-        DoubleRow(SettingsLabels.StaleAfterHours, SettingsLabels.StaleAfterHoursId, _settings.StaleAfterHours, _defaults.StaleAfterHours, "", v => _settings.StaleAfterHours = v, SettingsTips.StaleAfterHours);
-        BoolRow(SettingsLabels.SuppressOnThinSales, SettingsLabels.SuppressOnThinSalesId, _settings.SuppressOnThinSales, _defaults.SuppressOnThinSales, v => _settings.SuppressOnThinSales = v, SettingsTips.SuppressOnThinSales);
-        ComboRow(SettingsLabels.JudgeBy, SettingsLabels.JudgeById, JudgeByNames, (int)_settings.JudgeBy, (int)_defaults.JudgeBy, v => _settings.JudgeBy = (JudgeBy)v, SettingsTips.JudgeBy);
-
-        ImGui.Separator(); ImGui.TextUnformatted(SettingsLabels.AlertsHeading);
-        Tip(SettingsTips.AlertsHeading);
-        BoolRow(SettingsLabels.AlertChatLine, nameof(TrackerSettings.AlertChatLine), _settings.AlertChatLine, _defaults.AlertChatLine, v => _settings.AlertChatLine = v, SettingsTips.AlertChatLine);
-        BoolRow(SettingsLabels.AlertToast, nameof(TrackerSettings.AlertToast), _settings.AlertToast, _defaults.AlertToast, v => _settings.AlertToast = v, SettingsTips.AlertToast);
-        BoolRow(SettingsLabels.AlertSound, nameof(TrackerSettings.AlertSound), _settings.AlertSound, _defaults.AlertSound, v => _settings.AlertSound = v, SettingsTips.AlertSound);
-        if (_testAlert is not null)
+        if (Widgets.Section(SettingsLabels.PriceChecksSection, SettingsTips.PriceChecksSection))
         {
-            if (ImGui.Button(SettingsLabels.TestAlert + "##alerts"))
-            {
-                _testAlert();
-            }
+            ImGui.TextUnformatted(SettingsLabels.OnSaleHeading);
+            IntRow(SettingsLabels.MedianWindowDays, SettingsLabels.MedianWindowDaysId, _settings.MedianWindowDays, _defaults.MedianWindowDays, v => _settings.MedianWindowDays = v, SettingsTips.MedianWindowDays);
+            IntRow(SettingsLabels.MinDays, SettingsLabels.MinDaysId, _settings.MinDays, _defaults.MinDays, v => _settings.MinDays = v, SettingsTips.MinDays);
+            DrawMinDaysWarning();
+            DoubleRow(SettingsLabels.PercentBelow, SettingsLabels.PercentBelowId, _settings.PercentBelow * 100, _defaults.PercentBelow * 100, "%", v => _settings.PercentBelow = v / 100, SettingsTips.PercentBelow);
+            DoubleRow(SettingsLabels.ThinSalesPerDay, SettingsLabels.ThinSalesPerDayId, _settings.ThinSalesPerDay, _defaults.ThinSalesPerDay, "", v => _settings.ThinSalesPerDay = v, SettingsTips.ThinSalesPerDay);
+            DoubleRow(SettingsLabels.StaleAfterHours, SettingsLabels.StaleAfterHoursId, _settings.StaleAfterHours, _defaults.StaleAfterHours, "", v => _settings.StaleAfterHours = v, SettingsTips.StaleAfterHours);
+            BoolRow(SettingsLabels.SuppressOnThinSales, SettingsLabels.SuppressOnThinSalesId, _settings.SuppressOnThinSales, _defaults.SuppressOnThinSales, v => _settings.SuppressOnThinSales = v, SettingsTips.SuppressOnThinSales);
+            ComboRow(SettingsLabels.JudgeBy, SettingsLabels.JudgeById, JudgeByNames, (int)_settings.JudgeBy, (int)_defaults.JudgeBy, v => _settings.JudgeBy = (JudgeBy)v, SettingsTips.JudgeBy);
 
-            Tip(SettingsTips.TestAlert);
+            ImGui.Separator(); ImGui.TextUnformatted("New entries");
+            DefaultWorldRow();
         }
 
-        ImGui.Separator(); ImGui.TextUnformatted(SettingsLabels.HistoryHeading);
-        IntRow(SettingsLabels.FullResolutionDays, SettingsLabels.FullResolutionDaysId, _settings.FullResolutionDays, _defaults.FullResolutionDays, v => _settings.FullResolutionDays = v, SettingsTips.FullResolutionDays);
-        IntRow(SettingsLabels.RollupKeepDays, SettingsLabels.RollupKeepDaysId, _settings.RollupKeepDays, _defaults.RollupKeepDays, v => _settings.RollupKeepDays = v, SettingsTips.RollupKeepDays);
-        BoolRow(SettingsLabels.OnlyRecordWatched, SettingsLabels.OnlyRecordWatchedId, _settings.OnlyRecordWatched, _defaults.OnlyRecordWatched, v => _settings.OnlyRecordWatched = v, SettingsTips.OnlyRecordWatched);
+        if (Widgets.Section(SettingsLabels.AlertsHeading, SettingsTips.AlertsHeading))
+        {
+            BoolRow(SettingsLabels.AlertChatLine, nameof(TrackerSettings.AlertChatLine), _settings.AlertChatLine, _defaults.AlertChatLine, v => _settings.AlertChatLine = v, SettingsTips.AlertChatLine);
+            BoolRow(SettingsLabels.AlertToast, nameof(TrackerSettings.AlertToast), _settings.AlertToast, _defaults.AlertToast, v => _settings.AlertToast = v, SettingsTips.AlertToast);
+            BoolRow(SettingsLabels.AlertSound, nameof(TrackerSettings.AlertSound), _settings.AlertSound, _defaults.AlertSound, v => _settings.AlertSound = v, SettingsTips.AlertSound);
+            if (_testAlert is not null)
+            {
+                if (ImGui.Button(SettingsLabels.TestAlert + "##alerts"))
+                {
+                    _testAlert();
+                }
 
-        ImGui.Separator(); ImGui.TextUnformatted("New entries");
-        DefaultWorldRow();
+                Tip(SettingsTips.TestAlert);
+            }
+        }
 
-        DrawBackfill();
-        DrawLedger();
-        DrawDiagnostics();
+        if (Widgets.Section(SettingsLabels.HistorySection, SettingsTips.HistorySection))
+        {
+            ImGui.TextUnformatted(SettingsLabels.HistoryHeading);
+            IntRow(SettingsLabels.FullResolutionDays, SettingsLabels.FullResolutionDaysId, _settings.FullResolutionDays, _defaults.FullResolutionDays, v => _settings.FullResolutionDays = v, SettingsTips.FullResolutionDays);
+            IntRow(SettingsLabels.RollupKeepDays, SettingsLabels.RollupKeepDaysId, _settings.RollupKeepDays, _defaults.RollupKeepDays, v => _settings.RollupKeepDays = v, SettingsTips.RollupKeepDays);
+            BoolRow(SettingsLabels.OnlyRecordWatched, SettingsLabels.OnlyRecordWatchedId, _settings.OnlyRecordWatched, _defaults.OnlyRecordWatched, v => _settings.OnlyRecordWatched = v, SettingsTips.OnlyRecordWatched);
+
+            DrawBackfill();
+        }
+
+        if (Widgets.Section(SettingsLabels.LedgerSection, SettingsTips.LedgerSection))
+        {
+            DrawLedger();
+        }
+
+        if (Widgets.Section(EvidenceSectionText.Heading, SettingsTips.MessageSection))
+        {
+            DrawMessageRows();
+        }
     }
 
     private void DrawMinDaysWarning()
@@ -214,7 +186,7 @@ public sealed class SettingsWindow : Window
             return;
         }
 
-        ImGui.PushStyleColor(ImGuiCol.Text, ThemeResolver.Resolve(CurrentTheme()).Loss);
+        ImGui.PushStyleColor(ImGuiCol.Text, LedgerThemes.Resolve(CurrentTheme()).Loss);
         try
         {
             ImGui.TextWrapped(warning);
@@ -287,276 +259,7 @@ public sealed class SettingsWindow : Window
         RowTail(DefaultWorldLabel, "your home world", DefaultWorld.IsChanged(_settings), () => Apply(() => DefaultWorld.Reset(_settings)), DefaultWorldLabel);
     }
 
-    private static readonly ThemeSlot[] PreviewSlots =
-        { ThemeSlot.Page, ThemeSlot.Panel, ThemeSlot.Accent, ThemeSlot.Text, ThemeSlot.Gain, ThemeSlot.Loss };
-
     private ThemeSettings CurrentTheme() => _getTheme?.Invoke() ?? _fallbackTheme;
-
-    private void ApplyTheme(ThemeSettings next)
-    {
-        if (_setTheme is null)
-        {
-            _fallbackTheme = next;
-        }
-        else
-        {
-            _setTheme(next);
-        }
-
-        _themeDirty = true;
-    }
-
-    private static System.Numerics.Vector4 ToVector(uint abgr) => new(
-        (abgr & 0xFF) / 255f, ((abgr >> 8) & 0xFF) / 255f, ((abgr >> 16) & 0xFF) / 255f, 1f);
-
-    private static uint ToPacked(System.Numerics.Vector4 v) => ThemeColour.FromRgb(Channel(v.X), Channel(v.Y), Channel(v.Z));
-
-    private static byte Channel(float f) => (byte)Math.Clamp((int)MathF.Round(f * 255f), 0, 255);
-
-    private static string GroupTitle(ThemeSlotGroup group) => group switch
-    {
-        ThemeSlotGroup.Surfaces => "Surfaces",
-        ThemeSlotGroup.Text => "Text",
-        ThemeSlotGroup.Accents => "Accents",
-        _ => "Gain and loss",
-    };
-
-    private void DrawAppearance()
-    {
-        if (!ImGui.CollapsingHeader("Appearance##appearance"))
-        {
-            return;
-        }
-
-        var stored = CurrentTheme();
-        var effective = ThemeResolver.Resolve(stored);
-
-        // Preset.
-        var presets = ThemePresets.All;
-        var names = new string[presets.Count];
-        var index = 0;
-        for (var i = 0; i < presets.Count; i++)
-        {
-            names[i] = presets[i].DisplayName;
-            if (string.Equals(presets[i].Id, stored.PresetId, StringComparison.Ordinal))
-            {
-                index = i;
-            }
-        }
-
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        if (ImGui.Combo("Preset##appearance", ref index, names, names.Length))
-        {
-            _pasteFailed = false;
-            ApplyTheme(new ThemeSettings
-            {
-                PresetId = presets[index].Id,
-                Overrides = new Dictionary<string, uint>(stored.Overrides ?? new Dictionary<string, uint>()),
-            });
-        }
-
-        Tip(SettingsTips.Preset);
-
-        // Live preview strip.
-        foreach (var slot in PreviewSlots)
-        {
-            ImGui.ColorButton("##preview" + slot, ToVector(effective[slot]),
-                ImGuiColorEditFlags.NoAlpha | ImGuiColorEditFlags.NoPicker | ImGuiColorEditFlags.NoTooltip, new System.Numerics.Vector2(26 * ImGuiHelpers.GlobalScale, 26 * ImGuiHelpers.GlobalScale));
-            Tip(ThemeSlots.DisplayName(slot));
-            ImGui.SameLine();
-        }
-
-        ImGui.TextDisabled("Preview");
-
-        // Editors by group.
-        foreach (var group in ThemeSlots.Groups)
-        {
-            ImGui.TextUnformatted(GroupTitle(group));
-            foreach (var slot in ThemeSlots.InGroup(group))
-            {
-                var colour = ToVector(effective[slot]);
-                if (ImGui.ColorEdit4("##theme" + slot, ref colour,
-                    ImGuiColorEditFlags.NoAlpha | ImGuiColorEditFlags.Uint8 | ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.NoTooltip))
-                {
-                    _pasteFailed = false;
-                    ApplyTheme(ThemeResolver.SetOverride(stored, slot, ToPacked(colour)));
-                }
-
-                Tip(OptionTips.Slot(slot) ?? string.Empty);
-                ImGui.SameLine();
-                ImGui.TextUnformatted(ThemeSlots.DisplayName(slot));
-                Tip(OptionTips.Slot(slot) ?? string.Empty);
-                if (stored.Overrides is not null && stored.Overrides.ContainsKey(slot.ToString()))
-                {
-                    ImGui.SameLine();
-                    if (ImGui.SmallButton("Reset##theme" + slot))
-                    {
-                        ApplyTheme(ThemeResolver.ResetSlot(stored, slot));
-                    }
-
-                    Tip(SettingsTips.SlotReset);
-                }
-            }
-        }
-
-        if (ImGui.Button("Reset to preset##appearance"))
-        {
-            _pasteFailed = false;
-            ApplyTheme(ThemeResolver.ResetAll(stored));
-        }
-
-        Tip(SettingsTips.ResetToPreset);
-
-        ImGui.SameLine();
-        if (ImGui.Button("Copy theme as text##appearance"))
-        {
-            ImGui.SetClipboardText(ThemeText.Serialize(stored));
-            _pasteFailed = false;
-        }
-
-        Tip(SettingsTips.CopyTheme);
-
-        ImGui.SameLine();
-        if (ImGui.Button("Paste theme##appearance"))
-        {
-            if (ThemeText.TryParse(ImGui.GetClipboardText(), out var parsed))
-            {
-                _pasteFailed = false;
-                ApplyTheme(parsed);
-            }
-            else
-            {
-                _pasteFailed = true;
-            }
-        }
-
-        Tip(SettingsTips.PasteTheme);
-
-        if (_pasteFailed)
-        {
-            ImGui.TextColored(ToVector(effective[ThemeSlot.Loss]), "That isn't a theme. Copy one from this window.");
-        }
-
-        DrawMyThemes(stored, effective);
-
-        // Save once the change settles (not on every frame of a colour drag).
-        if (_themeDirty && !ImGui.IsMouseDown(ImGuiMouseButton.Left))
-        {
-            _themeDirty = false;
-            _save();
-        }
-    }
-
-    // Saved themes. The folder is read every two seconds at most, and again after a change made here.
-    private void DrawMyThemes(ThemeSettings stored, LedgerTheme effective)
-    {
-        if (_themes is null)
-        {
-            return;
-        }
-
-        if (Environment.TickCount64 >= _themeNamesAt)
-        {
-            _themeNames = _themes.Names();
-            _themeNamesAt = Environment.TickCount64 + 2000;
-        }
-
-        var scale = ImGuiHelpers.GlobalScale;
-        ImGui.TextUnformatted(ThemeLibraryText.Heading);
-        Tip(SettingsTips.MyThemes);
-
-        ImGui.SetNextItemWidth(200 * scale);
-        ImGui.InputText("##themeName", ref _themeName, ThemeLibrary.MaxNameLength);
-        Tip(SettingsTips.ThemeName);
-
-        var named = ThemeLibrary.TryCleanName(_themeName, out var name);
-        var existing = named && _themeNames.Contains(name, StringComparer.OrdinalIgnoreCase);
-        ImGui.SameLine();
-        ImGui.BeginDisabled(!named);
-        if (ImGui.Button((existing ? "Replace" : "Save") + "##theme"))
-        {
-            var saved = _themes.Save(name, stored);
-            _themeNote = saved ? ThemeLibraryText.Saved : ThemeLibraryText.SaveFailed;
-            _themeChosen = saved ? name : _themeChosen;
-            _themeDeleteArmed = string.Empty;
-            // Read again now: the list below is drawn this frame, and without the new name it would move the choice off it.
-            _themeNames = _themes.Names();
-        }
-
-        ImGui.EndDisabled();
-        Tip(SettingsTips.ThemeSave);
-        if (!named && _themeName.Trim().Length > 0)
-        {
-            ImGui.TextColored(ToVector(effective[ThemeSlot.Loss]), ThemeLibraryText.BadName);
-        }
-
-        if (_themeNames.Count == 0)
-        {
-            ImGui.TextDisabled(ThemeLibraryText.NoneSaved);
-        }
-        else
-        {
-            DrawSavedThemes(scale);
-        }
-
-        if (ImGui.Button("Open themes folder##theme"))
-        {
-            _themeNote = OpenDirectory(_themes.Folder, create: true) ? string.Empty : ThemeLibraryText.FolderFailed;
-        }
-
-        Tip(SettingsTips.ThemeFolder);
-        if (_themeNote.Length > 0)
-        {
-            ImGui.TextDisabled(_themeNote);
-        }
-    }
-
-    private void DrawSavedThemes(float scale)
-    {
-        var names = _themeNames.ToArray();
-        var chosen = Math.Max(0, Array.FindIndex(names, n => string.Equals(n, _themeChosen, StringComparison.OrdinalIgnoreCase)));
-        ImGui.SetNextItemWidth(200 * scale);
-        if (ImGui.Combo("##themeList", ref chosen, names, names.Length))
-        {
-            _themeName = names[chosen];
-            _themeDeleteArmed = string.Empty;
-        }
-
-        _themeChosen = names[chosen];
-        Tip(SettingsTips.ThemeList);
-
-        ImGui.SameLine();
-        if (ImGui.Button("Load##theme"))
-        {
-            if (_themes!.TryLoad(_themeChosen, out var loaded))
-            {
-                _pasteFailed = false;
-                _themeNote = ThemeLibraryText.Loaded;
-                ApplyTheme(loaded);
-            }
-            else
-            {
-                _themeNote = ThemeLibraryText.LoadFailed;
-            }
-        }
-
-        Tip(SettingsTips.ThemeLoad);
-
-        ImGui.SameLine();
-        var armed = string.Equals(_themeDeleteArmed, _themeChosen, StringComparison.Ordinal);
-        if (ImGui.Button((armed ? "Confirm delete" : "Delete") + "##theme"))
-        {
-            if (armed)
-            {
-                _themeNote = _themes!.Delete(_themeChosen) ? ThemeLibraryText.Deleted : ThemeLibraryText.DeleteFailed;
-                _themeNamesAt = long.MinValue;
-            }
-
-            _themeDeleteArmed = armed ? string.Empty : _themeChosen;
-        }
-
-        Tip(SettingsTips.ThemeDelete);
-    }
 
     private void DrawBackfill()
     {
@@ -578,21 +281,15 @@ public sealed class SettingsWindow : Window
 
         Tip(BackfillSettingsUi.FetchPastSalesTip);
 
-        BackfillInt(BackfillSettingsUi.HistoryDaysLabel, BackfillSettingsUi.HistoryDaysLabel, _settings.HistoryDays, _defaults.HistoryDays,
+        BackfillInt(BackfillSettingsUi.HistoryDaysLabel, _settings.HistoryDays, _defaults.HistoryDays,
             BackfillSettingsUi.MinHistoryDays, BackfillSettingsUi.MaxHistoryDays, v => BackfillSettingsUi.SetHistoryDays(_settings, v), SettingsTips.HistoryDays);
-        BackfillInt(BackfillSettingsUi.RequestCeilingLabel, BackfillSettingsUi.RequestCeilingLabel, _settings.RequestCeiling, _defaults.RequestCeiling,
+        BackfillInt(BackfillSettingsUi.RequestCeilingLabel, _settings.RequestCeiling, _defaults.RequestCeiling,
             BackfillSettingsUi.MinRequestCeiling, BackfillSettingsUi.MaxRequestCeiling, v => BackfillSettingsUi.SetRequestCeiling(_settings, v), SettingsTips.RequestCeiling);
-
-        if (ImGui.CollapsingHeader(BackfillSettingsUi.AdvancedTitle + "##backfill"))
-        {
-            BackfillInt(BackfillSettingsUi.MaxEntriesLabel, BackfillSettingsUi.MaxEntriesIdKey, _settings.MaxEntriesToReturn, _defaults.MaxEntriesToReturn,
-                BackfillSettingsUi.MinMaxEntries, BackfillSettingsUi.MaxMaxEntries, v => BackfillSettingsUi.SetMaxEntries(_settings, v), SettingsTips.MaxEntries);
-        }
     }
 
-    private void BackfillInt(string label, string idKey, int value, int def, int min, int max, Action<int> set, string tip)
+    private void BackfillInt(string label, int value, int def, int min, int max, Action<int> set, string tip)
     {
-        var id = "##backfill" + idKey;
+        var id = "##backfill" + label;
         var v = _pendingInts.Read(id, value);
         ImGui.SetNextItemWidth(140 * ImGuiHelpers.GlobalScale);
         var changed = ImGui.InputInt(id, ref v, 1, 10);
@@ -642,7 +339,6 @@ public sealed class SettingsWindow : Window
 
     private void DrawLedger()
     {
-        ImGui.Separator(); ImGui.TextUnformatted("Ledger");
         ImGui.TextDisabled("Changes apply straight away, no restart. Nothing here deletes recorded entries.");
         var defaults = LedgerSettings.Default;
 
@@ -659,7 +355,9 @@ public sealed class SettingsWindow : Window
             ImGui.TextDisabled("    " + sw.Explanation);
         }
 
-        foreach (var window in Enum.GetValues<LedgerWindowSetting>())
+        var timing = ImGui.CollapsingHeader(SettingsLabels.LedgerTimingSection + "##ledger");
+        Tip(SettingsTips.LedgerTimingSection);
+        foreach (var window in timing ? Enum.GetValues<LedgerWindowSetting>() : Array.Empty<LedgerWindowSetting>())
         {
             var (label, explanation, min, max) = LedgerSettingsUi.Describe(window);
             var seconds = LedgerSettingsUi.SecondsOf(_getLedger(), window);
@@ -682,22 +380,25 @@ public sealed class SettingsWindow : Window
             ImGui.TextDisabled("    " + explanation);
         }
 
-        var storedDays = _getLedger().RetainerSnapshotKeepDays;
-        var days = _pendingInts.Read("##ledgerKeepDays", storedDays);
-        ImGui.SetNextItemWidth(140 * ImGuiHelpers.GlobalScale);
-        var daysChanged = ImGui.InputInt("##ledgerKeepDays", ref days, 1, 10);
-        if (_pendingInts.Update("##ledgerKeepDays", storedDays, days, daysChanged, ImGui.IsItemActive(), ImGui.IsItemDeactivatedAfterEdit(), EscapePressed(), out var keepDays))
+        if (timing)
         {
-            ApplyLedger(LedgerSettingsUi.WithKeepDays(_getLedger(), keepDays));
+            var storedDays = _getLedger().RetainerSnapshotKeepDays;
+            var days = _pendingInts.Read("##ledgerKeepDays", storedDays);
+            ImGui.SetNextItemWidth(140 * ImGuiHelpers.GlobalScale);
+            var daysChanged = ImGui.InputInt("##ledgerKeepDays", ref days, 1, 10);
+            if (_pendingInts.Update("##ledgerKeepDays", storedDays, days, daysChanged, ImGui.IsItemActive(), ImGui.IsItemDeactivatedAfterEdit(), EscapePressed(), out var keepDays))
+            {
+                ApplyLedger(LedgerSettingsUi.WithKeepDays(_getLedger(), keepDays));
+            }
+
+            Tip(SettingsTips.RetainerSnapshotKeepDays);
+
+            ImGui.SameLine();
+            ImGui.TextUnformatted(SettingsLabels.RetainerSnapshotKeepDays);
+            ImGui.SameLine();
+            ImGui.TextDisabled("(default " + defaults.RetainerSnapshotKeepDays.ToString(CultureInfo.InvariantCulture) + ", " + LedgerSettingsUi.MinKeepDays.ToString(CultureInfo.InvariantCulture) + " to " + LedgerSettingsUi.MaxKeepDays.ToString(CultureInfo.InvariantCulture) + ")");
+            ImGui.TextDisabled("    Retainers with an unread name, unseen for this many days, are forgotten.");
         }
-
-        Tip(SettingsTips.RetainerSnapshotKeepDays);
-
-        ImGui.SameLine();
-        ImGui.TextUnformatted(SettingsLabels.RetainerSnapshotKeepDays);
-        ImGui.SameLine();
-        ImGui.TextDisabled("(default " + defaults.RetainerSnapshotKeepDays.ToString(CultureInfo.InvariantCulture) + ", " + LedgerSettingsUi.MinKeepDays.ToString(CultureInfo.InvariantCulture) + " to " + LedgerSettingsUi.MaxKeepDays.ToString(CultureInfo.InvariantCulture) + ")");
-        ImGui.TextDisabled("    Retainers with an unread name, unseen for this many days, are forgotten.");
 
         if (ImGui.Button("Reset ledger settings to defaults##ledger"))
         {
@@ -705,15 +406,12 @@ public sealed class SettingsWindow : Window
         }
 
         Tip(SettingsTips.ResetLedger);
-
-        DrawMessageRows();
     }
 
     // The read-only "Gil message rows" section. The lines are rebuilt only when the service hands back a new list, never per frame;
     // reading the counts is one lock and a field read each, and nothing here fetches or writes anything.
     private void DrawMessageRows()
     {
-        ImGui.Separator(); ImGui.TextUnformatted(EvidenceSectionText.Heading);
         ImGui.TextDisabled(EvidenceSectionText.Explanation);
 
         var rows = _getEvidence?.Invoke() ?? Array.Empty<RowEvidenceSummary>();
@@ -966,7 +664,7 @@ public sealed class SettingsWindow : Window
     // OI-134 (2026-12-12; was: the report was gathered, built and written on this thread when the button was pressed): the
     // button starts it, the work runs in a task, and until it ends the button is disabled and the working text is shown.
     // Nothing is sent anywhere.
-    private void DrawDiagnostics()
+    private void DrawReport()
     {
         if (_startReport is null)
         {
@@ -981,9 +679,7 @@ public sealed class SettingsWindow : Window
             _reportStatus = null;
         }
 
-        var theme = ThemeResolver.Resolve(CurrentTheme());
-        ImGui.Separator();
-        ImGui.TextUnformatted(DiagnosticText.Heading);
+        var theme = LedgerThemes.Resolve(CurrentTheme());
         ImGui.PushStyleColor(ImGuiCol.Text, theme.TextMuted);
         try
         {
@@ -1058,7 +754,7 @@ public sealed class SettingsWindow : Window
         }
         else if (_reportResult is { Ok: false } failed)
         {
-            ImGui.PushStyleColor(ImGuiCol.Text, theme[ThemeSlot.Loss]);
+            ImGui.PushStyleColor(ImGuiCol.Text, theme.Loss);
             try
             {
                 ImGui.TextWrapped(DiagnosticText.Failed(failed.Error));
@@ -1071,20 +767,14 @@ public sealed class SettingsWindow : Window
     }
 
     // Opens the folder holding the report in the system file browser. False when that failed (the player can copy the path).
-    private bool OpenFolder(string file) => OpenDirectory(Path.GetDirectoryName(file), create: false);
-
-    private bool OpenDirectory(string? folder, bool create)
+    private bool OpenFolder(string file)
     {
         try
         {
+            var folder = Path.GetDirectoryName(file);
             if (string.IsNullOrEmpty(folder))
             {
                 return false;
-            }
-
-            if (create)
-            {
-                Directory.CreateDirectory(folder);
             }
 
             using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = folder, UseShellExecute = true });

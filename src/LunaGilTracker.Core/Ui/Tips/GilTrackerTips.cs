@@ -51,10 +51,6 @@ public static class GilTrackerTips
     /// <summary>The Crafted profit view choice.</summary>
     public const string ViewCraftedProfit = "Running total of profit on crafted items sold: sale price after tax, minus material cost. Unsold crafts and unpriced materials are left out.";
 
-    /// <summary>The chart's title and legend when the balance includes the retainers' gil.</summary>
-    public const string ChartTotalGil =
-        "Your gil plus every retainer's gil, as last seen. The retainers' past is worked out from your ledger, so it can be off.";
-
     /// <summary>The Refresh button.</summary>
     public const string Refresh = "Reads your ledger again right now. The page also refreshes itself every few seconds while it is open.";
 

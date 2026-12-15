@@ -5,6 +5,7 @@ using LunaGilTracker.Core.Models;
 using LunaGilTracker.Core.Theme;
 using LunaGilTracker.Core.Ui;
 using LunaGilTracker.Core.Ui.Tips;
+using LunaPluginsLibrary.Ui;
 
 namespace LunaGilTracker.Windows.Theme;
 

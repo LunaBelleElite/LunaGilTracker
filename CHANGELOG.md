@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.9.0.1 - 2026-12-15
+
+- Fixed: if the saved window size in the settings file was edited by hand into something that isn't a size, the settings used to fail to load. The window now just opens at its default size.
+- Nothing else changes.
+
+## 1.9.0.0 - 2026-12-15
+
+- Settings now has tabs: General, Diagnostic report and Appearance. The tab bar stays put while you scroll, and the sections on General (Price checks, Price alerts, Price history, Ledger, Gil message rows) start closed as before.
+- New: a Colour vision choice on the Appearance tab (Standard, Red-green or Blue-yellow) picks gain and loss colours that are easier to tell apart. My other plugins share the choice.
+- Fixed: pointing at a colour square no longer shows two popups.
+- The entry editor reads "Type: ..." and "Local Time: ..." without the "cannot be changed" notes, and its time box is labelled "Local Time".
+- Window titles now start each word with a capital, such as "Price Watch List" and "Across Worlds". Your window positions are kept.
+- Removed: the Advanced setting "Most sales one history request asks for". It was rarely worth changing; the plugin now always asks for 10000. A value you saved is ignored.
+
+## 1.8.0.0 - 2026-12-14
+
+- Before you update: going back is not seamless. Once this version has saved your settings, 1.7.0.0 and older can't read them and will start with the defaults. A copy of your old settings file, `LunaGilTracker.json.before-shared-themes`, is made first, so you can put it back. Your ledger, price history and watch list aren't affected.
+- Saved themes now live in one folder, `LunaThemes`, shared by my plugins that use the same theme code. The ones you saved before are copied in, and the old folder is left as it was. Deleting a theme now deletes it for all of those plugins, which is why the button asks "Confirm delete (all plugins)".
+- Your chosen theme and your own colours carry over, and the six themes look the same.
+- A few theme tooltips and messages are worded differently, and "Reset to preset" sits on its own row.
+- Known issue: pointing at a colour square shows two popups at once. It will be fixed in a later version.
+
+## 1.7.0.0 - 2026-12-14
+
+- New: the price watch list, Gil Tracker and ledger windows have a gear on their title bar. Click it to open Settings. This one came from user feedback, and the Settings buttons you already know are still there.
+- Open ledger, Check prices and Settings at the bottom of the Gil Tracker window now have a coloured tint and outline, so they're easier to spot.
+- Settings is tidier: it opens as a list of sections, all closed. Click the one you want, or hover it to see what's inside.
+- When a change needs a reason, the empty box is now outlined, with a line under it telling you to type one.
+- Naming an "Unexplained" entry is quicker: pick its label and save. Leave the reason empty and the history notes which label you picked.
+- The gil graph's Balance view has less clutter. The one-item colour key is gone, and if your retainers are included so is the "Total gil (with retainers)" heading, since "Total wealth" just above already says that. The graph moves up into the space.
+
 ## 1.6.0.1 - 2026-12-14
 
 - Fixed: after saving a new theme under "My themes", the list could jump to the first theme, so Load or Delete hit the wrong one. It now stays on the one you saved.

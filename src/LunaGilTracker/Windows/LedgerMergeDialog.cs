@@ -12,6 +12,7 @@ using LunaGilTracker.Core.Theme;
 using LunaGilTracker.Core.Ui;
 using LunaGilTracker.Core.Ui.Tips;
 using LunaGilTracker.Windows.Theme;
+using LunaPluginsLibrary.Ui;
 
 namespace LunaGilTracker.Windows;
 
@@ -53,7 +54,7 @@ public sealed class LedgerMergeDialog : Window
     /// <param name="currentCharacter">The logged-in character's key, or null; the default target.</param>
     /// <param name="log">The plugin log.</param>
     public LedgerMergeDialog(ILedgerStore store, LedgerMergeService merge, Func<CharacterKey?> currentCharacter, IPluginLog log, Func<ThemeSettings>? getTheme = null)
-        : base("Luna Gil Tracker: merge ledgers###LGTLedgerMerge")
+        : base("Luna Gil Tracker: Merge Ledgers###LGTLedgerMerge")
     {
         _store = store;
         _merge = merge;
@@ -69,7 +70,7 @@ public sealed class LedgerMergeDialog : Window
     public override void PreDraw()
     {
         _style?.Dispose();
-        _style = LedgerStyle.Push(ThemeResolver.Resolve(_getTheme?.Invoke()));
+        _style = LedgerStyle.Push(LedgerThemes.Resolve(_getTheme?.Invoke()));
     }
 
     /// <inheritdoc />
@@ -211,12 +212,13 @@ public sealed class LedgerMergeDialog : Window
     {
         ImGui.TextWrapped(SafetyCopyLine);
         ImGui.SetNextItemWidth(380f * ImGuiHelpers.GlobalScale);
-        ImGui.InputTextWithHint("##mergeReason", "reason (required)", ref _reason, 200);
-        Tip.Last(DialogTips.MergeReason);
         var blank = string.IsNullOrWhiteSpace(_reason);
+        var theme = LedgerThemes.Resolve(_getTheme?.Invoke());
+        Widgets.ReasonBox("##mergeReason", ReasonText.Required, ref _reason, blank, theme.Accent);
+        Tip.Last(DialogTips.MergeReason);
         if (blank)
         {
-            ImGui.TextDisabled("Type a reason to enable the button.");
+            Widgets.ReasonPrompt(ReasonText.Prompt, theme.Accent);
         }
 
         var allowed = plan.CanMerge && !blank && plan.EntriesToCopy > 0 && _result is not { Succeeded: true };

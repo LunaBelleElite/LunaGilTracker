@@ -1,6 +1,8 @@
-namespace LunaGilTracker.Core.Theme;
+// LunaPluginsLibrary (AGPL-3.0). Plugins get a copy of this file from the sync script: change it in the library, never in a plugin.
+// Ported from Luna Shopping List (same author, AGPL-3.0).
+namespace LunaPluginsLibrary.Theme;
 
-/// <summary>One named colour role of the ledger look.</summary>
+/// <summary>One named colour role of the look.</summary>
 public enum ThemeSlot
 {
     /// <summary>The backdrop behind everything.</summary>
@@ -37,6 +39,8 @@ public enum ThemeSlot
     ScrollGrabHover,
     /// <summary>The background of a selected row.</summary>
     Selection,
+    /// <summary>Something needs attention but nothing failed; kept apart from <see cref="Loss"/>.</summary>
+    Warning,
 }
 
 /// <summary>The group a slot is shown under in a settings editor.</summary>
@@ -48,7 +52,7 @@ public enum ThemeSlotGroup
     Text,
     /// <summary>Highlight and control colours.</summary>
     Accents,
-    /// <summary>The gain and loss pair.</summary>
+    /// <summary>The gain, loss and warning colours.</summary>
     GainLoss,
 }
 
@@ -74,6 +78,7 @@ public static class ThemeSlots
         (ThemeSlot.Selection, "Selection", ThemeSlotGroup.Accents),
         (ThemeSlot.Gain, "Gain", ThemeSlotGroup.GainLoss),
         (ThemeSlot.Loss, "Loss", ThemeSlotGroup.GainLoss),
+        (ThemeSlot.Warning, "Warning", ThemeSlotGroup.GainLoss),
     };
 
     /// <summary>Every slot, in editor order (grouped).</summary>
@@ -116,4 +121,12 @@ public static class ThemeSlots
         slot = default;
         return false;
     }
+
+    /// <summary>Whether a name could be a slot of some version of the library: a letter, then up to 39 more letters or
+    /// digits (ASCII), and not "PresetId". Theme text keeps such a name even when this version has no slot for it.</summary>
+    /// <param name="name">The name.</param>
+    /// <returns>True when the name has that shape.</returns>
+    public static bool IsWellFormedName(string? name) =>
+        name is { Length: >= 1 and <= 40 } && char.IsAsciiLetter(name[0]) && name.All(char.IsAsciiLetterOrDigit)
+        && name != "PresetId";
 }

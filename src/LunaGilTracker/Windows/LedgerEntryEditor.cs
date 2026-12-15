@@ -15,6 +15,7 @@ using LunaGilTracker.Core.Theme;
 using LunaGilTracker.Core.Ui;
 using LunaGilTracker.Core.Ui.Tips;
 using LunaGilTracker.Windows.Theme;
+using LunaPluginsLibrary.Ui;
 
 namespace LunaGilTracker.Windows;
 
@@ -86,7 +87,7 @@ public sealed class LedgerEntryEditor : Window
     /// <param name="clock">The clock; the default time of a new entry.</param>
     /// <param name="log">The plugin log.</param>
     public LedgerEntryEditor(ManualEditService edit, ILedgerStore store, IItemNames names, IClock clock, IPluginLog log, Func<ThemeSettings>? getTheme = null)
-        : base("Luna Gil Tracker: ledger entry###LGTLedgerEntry")
+        : base("Luna Gil Tracker: Ledger Entry###LGTLedgerEntry")
     {
         _edit = edit;
         _store = store;
@@ -103,7 +104,7 @@ public sealed class LedgerEntryEditor : Window
     public override void PreDraw()
     {
         _style?.Dispose();
-        _style = LedgerStyle.Push(ThemeResolver.Resolve(_getTheme?.Invoke()));
+        _style = LedgerStyle.Push(LedgerThemes.Resolve(_getTheme?.Invoke()));
     }
 
     /// <inheritdoc />
@@ -318,20 +319,20 @@ public sealed class LedgerEntryEditor : Window
         }
         else
         {
-            ImGui.TextUnformatted("Type: " + LedgerWindowText.Kind(_kind) + " (the type cannot be changed)");
+            ImGui.TextUnformatted("Type: " + LedgerWindowText.Kind(_kind));
             Tip.Last(DialogTips.EditorKindFixed);
         }
 
         // Only a new entry has a time to choose; an existing entry's time is shown and kept as stored.
         if (_mode == Mode.Edit && _entry is not null)
         {
-            ImGui.TextUnformatted("Time (your local time): " + LocalText(_entry.At) + " (the time cannot be changed)");
+            ImGui.TextUnformatted("Local Time: " + LocalText(_entry.At));
             Tip.Last(DialogTips.EditorTimeFixed);
         }
         else
         {
             ImGui.SetNextItemWidth(200f * ImGuiHelpers.GlobalScale);
-            ImGui.InputText("Time (your local time)", ref _when, 32);
+            ImGui.InputText("Local Time", ref _when, 32);
             Tip.Last(DialogTips.EditorTime);
             if (!TryParseWhen(out _))
             {
@@ -516,13 +517,16 @@ public sealed class LedgerEntryEditor : Window
 
     private void DrawReasonAndConfirm()
     {
-        var required = _mode != Mode.Add;
+        var explains = ExplainsUnexplained();
+        var required = _mode != Mode.Add && !explains;
+        var wanted = required && string.IsNullOrWhiteSpace(_reason);
+        var theme = LedgerThemes.Resolve(_getTheme?.Invoke());
         ImGui.SetNextItemWidth(380f * ImGuiHelpers.GlobalScale);
-        ImGui.InputTextWithHint("##reason", required ? "reason (required)" : "reason (optional)", ref _reason, 200);
-        Tip.Last(required ? DialogTips.EditorReasonRequired : DialogTips.EditorReasonOptional);
-        if (required && string.IsNullOrWhiteSpace(_reason))
+        Widgets.ReasonBox("##reason", required ? ReasonText.Required : ReasonText.Optional, ref _reason, wanted, theme.Accent);
+        Tip.Last(required ? DialogTips.EditorReasonRequired : explains ? DialogTips.EditorReasonExplaining : DialogTips.EditorReasonOptional);
+        if (wanted)
         {
-            ImGui.TextDisabled("Type a reason to enable the button.");
+            Widgets.ReasonPrompt(ReasonText.Prompt, theme.Accent);
         }
 
         var allowed = !_readOnly && (!required || !string.IsNullOrWhiteSpace(_reason)) && FieldsValid();
@@ -557,7 +561,22 @@ public sealed class LedgerEntryEditor : Window
         Tip.Last(DialogTips.EditorCancel);
     }
 
+    private bool ExplainsUnexplained() =>
+        _mode == Mode.Edit && _kind == LedgerKind.GilChange && _labelOptions.Count > 0
+        && ReasonText.ExplainsUnexplained(_entry?.Label, _labelOptions[_labelIndex].Label, AmountsChanged());
+
+    // The boxes a gil change offers, against what the form was filled with.
+    private bool AmountsChanged() =>
+        _unitPrice != NumberText(_entry?.UnitPrice) || _tax != NumberText(_entry?.Tax) || _gil != NumberText(_entry?.GilDelta);
+
+    // An edit that only names an unexplained change may leave the box empty; the history still says what was done.
+    private string EditReason() =>
+        string.IsNullOrWhiteSpace(_reason) && ExplainsUnexplained() && _labelOptions[_labelIndex].Label is { } picked
+            ? ReasonText.ForExplained(LedgerWindowText.Label(picked))
+            : _reason;
+
     private string ConfirmTip() => _mode switch
+
     {
         Mode.Add => DialogTips.EditorConfirmAdd,
         Mode.Edit => DialogTips.EditorConfirmEdit,
@@ -641,7 +660,7 @@ public sealed class LedgerEntryEditor : Window
             var result = _mode switch
             {
                 Mode.Add => _edit.Add(BuildDraft()),
-                Mode.Edit => _edit.Edit(_character, _entry!.Id, BuildEdit(), _reason, _formRevision),
+                Mode.Edit => _edit.Edit(_character, _entry!.Id, BuildEdit(), EditReason(), _formRevision),
                 Mode.Delete => _edit.Delete(_character, _entry!.Id, _reason),
                 _ => _edit.Restore(_character, _entry!.Id, _reason),
             };

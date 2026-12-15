@@ -25,9 +25,13 @@ using LunaGilTracker.Core.Ipc;
 using LunaGilTracker.Core.Scope;
 using LunaGilTracker.Core.Settings;
 using LunaGilTracker.Core.Theme;
+using LunaGilTracker.Core.Ui.Tips;
 using LunaGilTracker.Core.Universalis;
 using LunaGilTracker.Core.WatchList;
 using LunaGilTracker.Windows;
+using LunaGilTracker.Windows.Theme;
+using LunaPluginsLibrary.Theme;
+using LunaPluginsLibrary.Ui;
 
 namespace LunaGilTracker;
 
@@ -41,6 +45,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly Configuration _config;
     private readonly ConfigLoadOutcome _configOutcome;
     private bool _configBackedUp;
+    private bool _preLibraryBackedUp;
     private readonly IClock _clock = new SystemClock();
     private readonly WindowSystem _windows = new("LunaGilTracker");
     private readonly List<(string Name, Action Undo)> _undo = new();
@@ -51,7 +56,7 @@ public sealed class Plugin : IDalamudPlugin
     private int _lastLedgerFailures;
     private GilTrackerWindow? _gilWindow;
     private MainWindow? _main;
-    private SettingsWindow? _settingsWindow;
+    private LunaSettingsWindow? _settingsWindow;
     private bool _drainLogged;
     private bool _disposed;
     private readonly PluginLogFile? _logFile;
@@ -207,10 +212,22 @@ public sealed class Plugin : IDalamudPlugin
         // Undone before the log file closes (it is closed last in Dispose): a running report is cancelled and waited for briefly.
         AddUndo("diagnostic report writer", report);
         var alerts = store is null || world is null || names is null ? null : BuildPriceAlerts(store, world, names);
-        _settingsWindow = Step("settings window", () => new SettingsWindow(_config.Settings, SaveConfig, () => _config.Ledger, v => _config.Ledger = v, Log, () => _config.Theme, t => _config.Theme = t, WorldChoiceGetter(world, check),
-            () => _ledger?.EvidenceSummaries() ?? Array.Empty<RowEvidenceSummary>(), () => _ledger?.DiscoveryLineCount() ?? 0,
-            report is null ? null : report.Start, report is null ? null : () => report.Running, report is null ? null : () => report.Last,
-            alerts is null ? null : () => _ = alerts.TestAsync(), dir is null ? null : Path.Combine(dir, "themes")));
+        var themesFolder = dir is null ? null : Step("shared themes folder", () => ThemeLibrary.SharedFolder(dir));
+        if (dir is not null)
+        {
+            Step("saved theme import", () => ImportOldThemes(dir));
+        }
+
+        _settingsWindow = Step("settings window", () => BuildSettingsWindow(
+            new SettingsTabs(_config.Settings, SaveConfig, () => _config.Ledger, v => _config.Ledger = v, Log, () => _config.Theme, WorldChoiceGetter(world, check),
+                () => _ledger?.EvidenceSummaries() ?? Array.Empty<RowEvidenceSummary>(), () => _ledger?.DiscoveryLineCount() ?? 0,
+                report is null ? null : report.Start, report is null ? null : () => report.Running, report is null ? null : () => report.Last,
+                alerts is null ? null : () => _ = alerts.TestAsync()),
+            report, themesFolder));
+        if (_settingsWindow is not null)
+        {
+            _undo.Add(("settings theme save", _settingsWindow.Dispose));
+        }
 
         if (check is not null && watch is not null && query is not null && names is not null && world is not null)
         {
@@ -242,6 +259,9 @@ public sealed class Plugin : IDalamudPlugin
         AddWindow("history window", history);
         AddWindow("settings window", _settingsWindow);
         AddWindow("ledger window", _ledgerWindow);
+        SettingsGear.AddTo(_main, OpenSettings, PriceTips.Settings);
+        SettingsGear.AddTo(_gilWindow, OpenSettings, PriceTips.Settings);
+        SettingsGear.AddTo(_ledgerWindow, OpenSettings, PriceTips.Settings);
         if (_main is not null)
         {
             _undo.Add(("main window", _main.Dispose));
@@ -378,6 +398,31 @@ public sealed class Plugin : IDalamudPlugin
 
         // Last, so every dispose line above is still in the file.
         _logFile?.Dispose();
+    }
+
+    // The shared library's tabbed window: our tabs, then its Appearance tab. The report tab is there only when reports can be made.
+    private LunaSettingsWindow BuildSettingsWindow(SettingsTabs tabs, DiagnosticReportWriter? report, string? themesFolder)
+    {
+        var extra = new List<SettingsTab> { new(SettingsLabels.GeneralTab, tabs.DrawGeneral, SettingsTips.GeneralTab) };
+        if (report is not null)
+        {
+            extra.Add(new SettingsTab(DiagnosticText.Heading, tabs.DrawDiagnostics, SettingsTips.DiagnosticReportTab));
+        }
+
+        return new LunaSettingsWindow(new PluginLook
+        {
+            PluginName = "Luna Gil Tracker",
+            WindowId = "LGTSettings",
+            Profile = LedgerThemes.Profile,
+            GetTheme = () => _config.Theme,
+            Save = SaveConfig,
+            PushStyle = theme => LedgerStyle.Push(LedgerThemes.Resolve(theme)),
+            ThemesFolder = themesFolder ?? string.Empty,
+            SlotTip = OptionTips.Slot,
+            GroupTitle = LedgerThemes.GroupTitle,
+            ExtraTabs = extra,
+            LogPrefix = "[LGT]",
+        }, Log);
     }
 
     // Price alerts follow a check the user started, and the settings window's test button. Nothing else reaches them.
@@ -745,6 +790,18 @@ public sealed class Plugin : IDalamudPlugin
                 Log.Warning("[LGT] the configuration did not load cleanly; the existing file was copied to a .bad name before saving");
             }
 
+            // Before the first save under the shared theme library, which older versions cannot read back. A failed copy
+            // skips this save, so the old file stays as it was, and the next save tries again.
+            if (!_preLibraryBackedUp)
+            {
+                if (PreLibraryBackup.Ensure(PluginInterface.ConfigFile.FullName))
+                {
+                    Log.Information("[LGT] the configuration was copied aside before the first save that older versions cannot read");
+                }
+
+                _preLibraryBackedUp = true;
+            }
+
             PluginInterface.SavePluginConfig(_config);
         }
         catch (Exception ex)
@@ -801,6 +858,22 @@ public sealed class Plugin : IDalamudPlugin
         {
             _ledgerWindow.IsOpen = !_ledgerWindow.IsOpen;
         }
+    }
+
+    // The themes saved before the folder was shared are copied into it, each once. The old folder is left alone.
+    private static bool ImportOldThemes(string dir)
+    {
+        var result = LedgerThemes.ImportOldThemes(
+            dir,
+            (step, ex) => Log.Warning("[LGT] saved themes: the {Step} step failed ({Kind})", step, ex.GetType().Name));
+        if (!result.AlreadyDone)
+        {
+            Log.Information(
+                "[LGT] saved themes imported: {Copied} copied, {Renamed} renamed, {Same} already there, {Skipped} skipped",
+                result.Copied, result.Renamed, result.Same, result.Skipped);
+        }
+
+        return true;
     }
 
     private void OpenSettings()

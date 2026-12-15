@@ -12,9 +12,6 @@ public static class BackfillSettingsUi
     /// <summary>The group heading.</summary>
     public const string GroupTitle = "Past sales and other worlds";
 
-    /// <summary>The heading of the collapsing section holding the rarely changed numbers.</summary>
-    public const string AdvancedTitle = "Advanced";
-
     /// <summary>The cross-world checkbox label.</summary>
     public const string TrackAcrossWorldsLabel = "Track prices across worlds";
 
@@ -35,12 +32,6 @@ public static class BackfillSettingsUi
     /// <summary>The request-ceiling input label.</summary>
     public const string RequestCeilingLabel = "Ask before a check sends more than this many requests";
 
-    /// <summary>The max-entries input label.</summary>
-    public const string MaxEntriesLabel = "Most sales one history request asks for";
-
-    /// <summary>The text the max-entries widget id was built from before its label was reworded; kept so the id does not change. Never shown.</summary>
-    public const string MaxEntriesIdKey = "Largest number of sales asked for in one history request";
-
     /// <summary>The smallest history span.</summary>
     public const int MinHistoryDays = 1;
 
@@ -53,12 +44,6 @@ public static class BackfillSettingsUi
     /// <summary>The largest request ceiling.</summary>
     public const int MaxRequestCeiling = BackfillSettings.MaxRequestCeiling;
 
-    /// <summary>The smallest entries-per-request cap.</summary>
-    public const int MinMaxEntries = BackfillSettings.MinMaxEntriesToReturn;
-
-    /// <summary>The largest entries-per-request cap.</summary>
-    public const int MaxMaxEntries = BackfillSettings.MaxMaxEntriesToReturn;
-
     /// <summary>Clamps a history span into range.</summary>
     /// <param name="value">The wanted days.</param>
     /// <returns>The value within <see cref="MinHistoryDays"/> to <see cref="MaxHistoryDays"/>.</returns>
@@ -69,11 +54,6 @@ public static class BackfillSettingsUi
     /// <returns>The value within <see cref="MinRequestCeiling"/> to <see cref="MaxRequestCeiling"/>.</returns>
     public static int ClampRequestCeiling(int value) => Math.Clamp(value, MinRequestCeiling, MaxRequestCeiling);
 
-    /// <summary>Clamps an entries-per-request cap into range.</summary>
-    /// <param name="value">The wanted cap.</param>
-    /// <returns>The value within <see cref="MinMaxEntries"/> to <see cref="MaxMaxEntries"/>.</returns>
-    public static int ClampMaxEntries(int value) => Math.Clamp(value, MinMaxEntries, MaxMaxEntries);
-
     /// <summary>Sets <see cref="TrackerSettings.HistoryDays"/>, clamped.</summary>
     /// <param name="settings">The settings to edit in place.</param>
     /// <param name="days">The wanted days.</param>
@@ -83,11 +63,6 @@ public static class BackfillSettingsUi
     /// <param name="settings">The settings to edit in place.</param>
     /// <param name="ceiling">The wanted ceiling.</param>
     public static void SetRequestCeiling(TrackerSettings settings, int ceiling) => settings.RequestCeiling = ClampRequestCeiling(ceiling);
-
-    /// <summary>Sets <see cref="TrackerSettings.MaxEntriesToReturn"/>, clamped.</summary>
-    /// <param name="settings">The settings to edit in place.</param>
-    /// <param name="entries">The wanted cap.</param>
-    public static void SetMaxEntries(TrackerSettings settings, int entries) => settings.MaxEntriesToReturn = ClampMaxEntries(entries);
 
     /// <summary>Repairs the settings in place; out-of-range numbers return to their defaults.</summary>
     /// <param name="settings">The settings, or null for a fresh default object.</param>

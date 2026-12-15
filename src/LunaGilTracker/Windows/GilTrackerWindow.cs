@@ -14,6 +14,7 @@ using LunaGilTracker.Core.Theme;
 using LunaGilTracker.Core.Ui;
 using LunaGilTracker.Core.Ui.Tips;
 using LunaGilTracker.Windows.Theme;
+using LunaPluginsLibrary.Ui;
 
 namespace LunaGilTracker.Windows;
 
@@ -64,7 +65,7 @@ public sealed class GilTrackerWindow : Window
     private readonly Func<LedgerSettings>? _getSettings;
 
     private IDisposable? _style;
-    private LedgerTheme _theme = ThemeResolver.Resolve(null);
+    private LedgerTheme _theme = LedgerThemes.Resolve(null);
     private CharacterKey? _active;
     private GilViewPrefs _prefs = GilViewPrefs.Default;
     private bool _dirty = true;
@@ -135,7 +136,7 @@ public sealed class GilTrackerWindow : Window
     public override void PreDraw()
     {
         _style?.Dispose();
-        _theme = ThemeResolver.Resolve(_getTheme?.Invoke());
+        _theme = LedgerThemes.Resolve(_getTheme?.Invoke());
         _style = LedgerStyle.Push(_theme);
     }
 
@@ -554,7 +555,7 @@ public sealed class GilTrackerWindow : Window
                 {
                     if (row.Items is not null)
                     {
-                        Tip.Items(row.Items, null);
+                        ItemListTooltip.Show(row.Items, null);
                     }
                     else if (cut)
                     {
@@ -583,21 +584,21 @@ public sealed class GilTrackerWindow : Window
 
     private void DrawFooter()
     {
-        if (ImGui.Button("Open ledger##gilOpenLedger"))
+        if (Widgets.ActionButton("Open ledger##gilOpenLedger", _theme.Accent))
         {
             _openLedger();
         }
 
         Tip.Last(GilTrackerTips.OpenLedger);
         ImGui.SameLine();
-        if (ImGui.Button("Check prices##gilOpenPrices"))
+        if (Widgets.ActionButton("Check prices##gilOpenPrices", _theme.Accent))
         {
             _openPrices();
         }
 
         Tip.Last(GilTrackerTips.CheckPrices);
         ImGui.SameLine();
-        if (ImGui.Button("Settings##gilOpenSettings"))
+        if (Widgets.ActionButton("Settings##gilOpenSettings", _theme.Accent))
         {
             _openSettings();
         }

@@ -52,12 +52,19 @@ public static class LedgerChart
         reserved = true;
         var hovered = ImGui.IsItemHovered();
 
-        dl.AddText(origin, theme.Text, ChartLayout.Title(series.IsRelative, view, series.IncludesRetainers));
-        var legendY = origin.Y + line + pad;
-        DrawLegend(dl, new Vector2(origin.X, legendY), view, series, theme, s, line);
-        if (hovered && view == GilViewKind.Balance && series.IncludesRetainers && ImGui.GetMousePos().Y < legendY + line)
+        // The heading and the colour key each take a line only when there is one; without them the plot moves up.
+        var headerY = origin.Y;
+        var title = ChartLayout.Title(series.IsRelative, view, series.IncludesRetainers);
+        if (title.Length > 0)
         {
-            Tip.Show(GilTrackerTips.ChartTotalGil);
+            dl.AddText(origin, theme.Text, title);
+            headerY += line + pad;
+        }
+
+        if (ChartLayout.Legend(view, series.Points, series.IncludesRetainers).Count > 0)
+        {
+            DrawLegend(dl, new Vector2(origin.X, headerY), view, series, theme, s, line);
+            headerY += line;
         }
 
         if (ChartLayout.IsEmpty(series, view))
@@ -67,7 +74,8 @@ public static class LedgerChart
             return;
         }
 
-        var top = legendY + line + (6f * s);
+        // At least half a line, so the top value label is not drawn above the chart.
+        var top = headerY + Math.Max(6f * s, (line / 2f) + (2f * s));
         var axisW = 0f;
         var layoutProbe = ChartLayout.Create(series.Points, view, 100f, 100f);
         foreach (var t in layoutProbe.TickLabels)

@@ -111,4 +111,19 @@ public static class SettingsLabels
         minDays > medianWindowDays
             ? "This is more than the days used for the usual price, so prices are never compared with it. Lower it, or raise the days used."
             : null;
+
+    /// <summary>The title of the settings tab that holds the plugin's own settings.</summary>
+    public const string GeneralTab = "General";
+
+    /// <summary>The price check rules section.</summary>
+    public const string PriceChecksSection = "Price checks";
+
+    /// <summary>The stored and past sales section.</summary>
+    public const string HistorySection = "Price history";
+
+    /// <summary>The ledger section.</summary>
+    public const string LedgerSection = "Ledger";
+
+    /// <summary>The ledger timing sub-section.</summary>
+    public const string LedgerTimingSection = "Timing and clean-up";
 }

@@ -45,47 +45,8 @@ public static class SettingsTips
     /// <summary>The request ceiling input.</summary>
     public const string RequestCeiling = "A check that needs more requests than this asks you first. The most you can set is 25, to stay inside the market data service's request limit.";
 
-    /// <summary>The largest history request input.</summary>
-    public const string MaxEntries = "The most past sales one request may ask for. You rarely need to change this.";
-
     /// <summary>The reset button beside a changed setting.</summary>
     public const string RowReset = "Puts this setting back to its default value.";
-
-    /// <summary>The theme preset combo.</summary>
-    public const string Preset = "Picks the starting colours. Colours you changed yourself are kept.";
-
-    /// <summary>The reset to preset button.</summary>
-    public const string ResetToPreset = "Removes every colour you changed and goes back to the chosen preset.";
-
-    /// <summary>The copy theme button.</summary>
-    public const string CopyTheme = "Copies this theme to the clipboard as text, so you can share it or keep a backup.";
-
-    /// <summary>The paste theme button.</summary>
-    public const string PasteTheme = "Applies a theme you copied from this window. Your current colours are replaced.";
-
-    /// <summary>The My themes heading.</summary>
-    public const string MyThemes = "Themes you save are kept as small files of their own, so a settings reset does not remove them.";
-
-    /// <summary>The name box for saving a theme.</summary>
-    public const string ThemeName = "Name the theme you are using now, then press Save.";
-
-    /// <summary>The save button.</summary>
-    public const string ThemeSave = "Saves the current colours under this name. A theme with the same name is replaced.";
-
-    /// <summary>The list of saved themes.</summary>
-    public const string ThemeList = "Your saved themes. Theme files you put in the themes folder show here too.";
-
-    /// <summary>The load button.</summary>
-    public const string ThemeLoad = "Applies the chosen theme. Your current colours are replaced, so save them first to keep them.";
-
-    /// <summary>The delete button.</summary>
-    public const string ThemeDelete = "Deletes the chosen theme file. You are asked to press it twice.";
-
-    /// <summary>The open folder button.</summary>
-    public const string ThemeFolder = "Opens the themes folder, to back up your theme files or send one to someone.";
-
-    /// <summary>The reset button beside a single changed colour.</summary>
-    public const string SlotReset = "Puts this colour back to the one the preset uses.";
 
     /// <summary>The capture automatically checkbox.</summary>
     public const string CaptureAutomatically = "Turns all automatic recording on or off. Adding entries by hand works either way.";
@@ -203,4 +164,25 @@ public static class SettingsTips
 
     /// <summary>The loss colour.</summary>
     public const string ColourLoss = "Colours gil going out, losses on charts and settings warnings.";
+
+    /// <summary>The Price checks section header.</summary>
+    public const string PriceChecksSection = "When an item counts as on sale, and the world new watch list entries start on.";
+
+    /// <summary>The Price history section header.</summary>
+    public const string HistorySection = "How much price history is kept, and what is fetched about past sales and other worlds.";
+
+    /// <summary>The Ledger section header.</summary>
+    public const string LedgerSection = "What the gil ledger records and how it labels changes.";
+
+    /// <summary>The ledger timing header.</summary>
+    public const string LedgerTimingSection = "How long the ledger waits to match things up, and when it forgets unnamed retainers.";
+
+    /// <summary>The message checks section header.</summary>
+    public const string MessageSection = "Which game messages about gil have been confirmed on this character.";
+
+    /// <summary>The General tab.</summary>
+    public const string GeneralTab = "Price checks, price alerts, price history, the gil ledger and the gil messages the plugin has confirmed.";
+
+    /// <summary>The Diagnostic report tab.</summary>
+    public const string DiagnosticReportTab = "Makes a report file on this computer for the plugin's author, with an optional note. Nothing is sent anywhere.";
 }

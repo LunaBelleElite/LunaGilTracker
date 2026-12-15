@@ -21,6 +21,7 @@ using LunaGilTracker.Core.Ui;
 using LunaGilTracker.Core.Ui.Tips;
 using LunaGilTracker.Core.Ui.Windows;
 using LunaGilTracker.Windows.Theme;
+using LunaPluginsLibrary.Ui;
 
 namespace LunaGilTracker.Windows;
 
@@ -533,7 +534,7 @@ public sealed class LedgerWindow : Window
         Action<Guid>? forgetRetainer = null,
         TrackerSettings? settings = null,
         Action? saveSettings = null)
-        : base("Luna Gil Tracker: ledger###LGTLedger")
+        : base("Luna Gil Tracker: Ledger###LGTLedger")
     {
         _settings = settings;
         _saveSettings = saveSettings;
@@ -564,7 +565,7 @@ public sealed class LedgerWindow : Window
     public override void PreDraw()
     {
         _style?.Dispose();
-        _style = LedgerStyle.Push(ThemeResolver.Resolve(_getTheme?.Invoke()));
+        _style = LedgerStyle.Push(LedgerThemes.Resolve(_getTheme?.Invoke()));
     }
 
     /// <inheritdoc />
@@ -2236,7 +2237,7 @@ public sealed class LedgerWindow : Window
             }
             else
             {
-                Tip.Items(items, text);
+                ItemListTooltip.Show(items, text);
             }
         }
     }

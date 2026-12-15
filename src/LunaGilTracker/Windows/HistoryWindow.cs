@@ -11,6 +11,7 @@ using LunaGilTracker.Core.Ui;
 using LunaGilTracker.Core.Ui.Tips;
 using LunaGilTracker.Core.Ui.Windows;
 using LunaGilTracker.Windows.Theme;
+using LunaPluginsLibrary.Ui;
 
 namespace LunaGilTracker.Windows;
 
@@ -51,7 +52,7 @@ public sealed class HistoryWindow : Window
     /// <param name="sales">Stored past sales; null leaves the Past sales tab unreadable.</param>
     public HistoryWindow(IPriceQuery query, IItemNames names, IClock clock, IPluginLog log, Func<ThemeSettings>? getTheme = null,
         ISalesHistoryQuery? sales = null)
-        : base("Luna Gil Tracker: history###LGTHistory")
+        : base("Luna Gil Tracker: History###LGTHistory")
     {
         _query = query;
         _names = names;
@@ -68,7 +69,7 @@ public sealed class HistoryWindow : Window
     public override void PreDraw()
     {
         _style?.Dispose();
-        _style = LedgerStyle.Push(ThemeResolver.Resolve(_getTheme?.Invoke()));
+        _style = LedgerStyle.Push(LedgerThemes.Resolve(_getTheme?.Invoke()));
     }
 
     /// <inheritdoc />
@@ -225,7 +226,7 @@ public sealed class HistoryWindow : Window
 
         var rows = read!.Rows;
         var scale = ImGuiHelpers.GlobalScale;
-        var theme = ThemeResolver.Resolve(_getTheme?.Invoke());
+        var theme = LedgerThemes.Resolve(_getTheme?.Invoke());
         var today = DateOnly.FromDateTime(_clock.UtcNow.UtcDateTime);
         foreach (var (quality, series) in SaleTrendChart.Series(rows))
         {

@@ -361,11 +361,11 @@ public sealed class ChartLayout
     /// <param name="view">The shown series.</param>
     /// <param name="includesRetainers">True when the balances include the retainers' gil.</param>
     /// <returns>
-    /// "Net since tracking began" when relative; "Total gil (with retainers)" for the balance view with retainers; otherwise "Gil balance".
+    /// "Net since tracking began" when relative; empty for the balance view with retainers (the window's "Total wealth" line already says it); otherwise "Gil balance".
     /// </returns>
     public static string Title(bool isRelative, GilViewKind view = GilViewKind.Balance, bool includesRetainers = false) =>
         isRelative ? "Net since tracking began"
-        : includesRetainers && view == GilViewKind.Balance ? "Total gil (with retainers)"
+        : includesRetainers && view == GilViewKind.Balance ? string.Empty
         : "Gil balance";
 
     /// <summary>
@@ -484,7 +484,8 @@ public sealed class ChartLayout
         switch (view)
         {
             case GilViewKind.Balance:
-                return new[] { new ChartLegendEntry(ChartTone.Accent, includesRetainers ? "Total gil" : "Balance") };
+                // One line, so there is nothing to tell apart.
+                return Array.Empty<ChartLegendEntry>();
             case GilViewKind.MadeVsSpent:
                 var lines = RunningLines(points, view);
                 var net = Last(Running(points, p => p.Net));

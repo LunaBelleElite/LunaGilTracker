@@ -18,6 +18,7 @@ using LunaGilTracker.Core.Ui.Windows;
 using LunaGilTracker.Core.Universalis;
 using LunaGilTracker.Core.WatchList;
 using LunaGilTracker.Windows.Theme;
+using LunaPluginsLibrary.Ui;
 
 namespace LunaGilTracker.Windows;
 
@@ -145,9 +146,9 @@ public sealed class MainWindow : Window, IDisposable
         Func<ThemeSettings>? getTheme = null,
         ISalesHistoryQuery? sales = null,
         Action<IReadOnlyList<WatchEntry>, CheckInSummary, DateTimeOffset>? onChecked = null)
-        : base("Luna Gil Tracker: price watch list###LunaGilTrackerMain", ImGuiWindowFlags.None, false)
+        : base("Luna Gil Tracker: Price Watch List###LunaGilTrackerMain", ImGuiWindowFlags.None, false)
     {
-        _getTheme = getTheme ?? (() => ThemeSettings.Default);
+        _getTheme = getTheme ?? (() => new ThemeSettings());
         _check = check;
         _watch = watch;
         _query = query;
@@ -201,7 +202,7 @@ public sealed class MainWindow : Window, IDisposable
     public override void PreDraw()
     {
         _themeScope?.Dispose();
-        _themeScope = LedgerStyle.Push(ThemeResolver.Resolve(_getTheme()));
+        _themeScope = LedgerStyle.Push(LedgerThemes.Resolve(_getTheme()));
     }
 
     /// <summary>Pops the theme PreDraw pushed.</summary>

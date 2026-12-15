@@ -118,7 +118,11 @@ public static class DialogTips
     /// <summary>The reason box when a reason is required.</summary>
     public const string EditorReasonRequired = "Why you are making this change. It is saved in the entry's history, and the button stays off until you write one.";
 
+    /// <summary>The reason box when an edit is naming an unexplained change.</summary>
+    public const string EditorReasonExplaining = "Why you are labelling this entry. Leave it empty and the history records the label you picked.";
+
     /// <summary>The reason box when a reason is optional.</summary>
+
     public const string EditorReasonOptional = "Why you are adding this entry. It is saved in the entry's history, and you can leave it empty.";
 
     /// <summary>The confirm button when adding.</summary>

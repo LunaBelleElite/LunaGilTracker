@@ -55,7 +55,6 @@ public static class SettingsRepair
         }
 
         if (settings.RequestCeiling is < 1 or > BackfillSettings.MaxRequestCeiling) { settings.RequestCeiling = d.RequestCeiling; fixedNames.Add(nameof(settings.RequestCeiling)); }
-        if (settings.MaxEntriesToReturn is < BackfillSettings.MinMaxEntriesToReturn or > BackfillSettings.MaxMaxEntriesToReturn) { settings.MaxEntriesToReturn = d.MaxEntriesToReturn; fixedNames.Add(nameof(settings.MaxEntriesToReturn)); }
         if (!Enum.IsDefined(settings.JudgeBy)) { settings.JudgeBy = d.JudgeBy; fixedNames.Add(nameof(settings.JudgeBy)); }
         if (!Enum.IsDefined(settings.ReachKind)) { settings.ReachKind = d.ReachKind; fixedNames.Add(nameof(settings.ReachKind)); }
         if (!Enum.IsDefined(settings.DefaultScopeKind) || settings.DefaultScopeKind == ScopeKind.Region) { settings.DefaultScopeKind = d.DefaultScopeKind; fixedNames.Add(nameof(settings.DefaultScopeKind)); }
