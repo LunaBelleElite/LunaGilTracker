@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.0.2 - 2026-12-15
+
+- Updated the shared library my plugins use; nothing you will notice changes.
+
 ## 1.9.0.1 - 2026-12-15
 
 - Fixed: if the saved window size in the settings file was edited by hand into something that isn't a size, the settings used to fail to load. The window now just opens at its default size.
