@@ -212,6 +212,9 @@ public static class DialogTips
     /// <summary>The export button.</summary>
     public const string SyncExport = "Saves the ledgers it can read, with full history and gil readings, as one sync file in the export folder. A read-only (newer-version) ledger is left out.";
 
+    /// <summary>The open-folder buttons (after an export, and beside Refresh).</summary>
+    public const string SyncOpenFolder = "Opens the export folder in your file browser. Copy a sync file out of it to move it to the other computer, or into it to import it here.";
+
     /// <summary>The list of sync files.</summary>
     public const string SyncFileList = "Sync files in the export folder, newest first. Copy the other computer's file into that folder, then pick it here.";
 

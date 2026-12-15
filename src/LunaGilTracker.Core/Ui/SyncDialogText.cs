@@ -27,6 +27,12 @@ public static class SyncDialogText
     /// <summary>The export button.</summary>
     public const string ExportButton = "Export sync file";
 
+    /// <summary>The button that opens the folder holding the exported file.</summary>
+    public const string OpenFolderButton = "Open folder";
+
+    /// <summary>Shown when the folder could not be opened.</summary>
+    public const string OpenFolderFailed = "The folder could not be opened. Copy the path above and open it yourself.";
+
     /// <summary>Introduction to the import half.</summary>
     public const string ImportIntro =
         "Step 2, on the other computer: copy the sync file into the export folder named below, pick it, read what would change, then import. "

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.0.2 - 2026-12-15
+
+- New: the sync window has an **Open folder** button, under the line shown after you save a sync file and next to Refresh. It opens the folder the sync files live in, and creates it first if you have never saved one on this computer, so you know where to drop the file.
+- Fixed: on the price watch list, the whole row now lights up when you hover it, and right-clicking anywhere on the row opens its menu. Before, only the item name did.
+
 ## 1.10.0.1 - 2026-12-15
 
 - New: sync your ledger between two computers. (1.10.0.0 was never released, so this is the first version with it.) If you play the same character on two PCs, each one has only the gil it saw. The ledger window has a **Sync with another computer** button: save a sync file on one computer, copy it to the other, and import it there. Do it both ways and both ledgers end up the same. Export a fresh file just before importing, and import only the newest one.

@@ -972,7 +972,9 @@ public sealed class MainWindow : Window, IDisposable
         }
 
         var nameCut = ImGui.CalcTextSize(label).X > ImGui.GetContentRegionAvail().X;
-        ImGui.Selectable(label + "##item", false);
+        // Spans every column so the whole row highlights and a right-click anywhere on it opens the row menu;
+        // AllowItemOverlap lets the cells drawn over it (their own hover tips) still be hovered.
+        ImGui.Selectable(label + "##item", false, ImGuiSelectableFlags.SpanAllColumns | ImGuiSelectableFlags.AllowItemOverlap);
         if (nameCut && ImGui.IsItemHovered())
         {
             Tip.Show(label);

@@ -44,6 +44,7 @@ public sealed class LedgerSyncDialog : Window
     private string _exportLine = string.Empty;
     private string? _skippedLine;
     private bool _exportFailed;
+    private bool _openFolderFailed;
     private bool _drawFailureLogged;
     private IDisposable? _style;
 
@@ -157,6 +158,16 @@ public sealed class LedgerSyncDialog : Window
             else
             {
                 ImGui.TextWrapped(_exportLine);
+                if (ImGui.Button(SyncDialogText.OpenFolderButton + "##syncOpenFolder"))
+                {
+                    _openFolderFailed = !OpenExportFolder();
+                }
+
+                Tip.Last(DialogTips.SyncOpenFolder);
+                if (_openFolderFailed)
+                {
+                    ImGui.TextColored(WarnColor, SyncDialogText.OpenFolderFailed);
+                }
             }
         }
 
@@ -168,9 +179,33 @@ public sealed class LedgerSyncDialog : Window
         }
     }
 
+    // Opens the export folder in the system file browser, creating it if missing. False when that failed (the path is shown, so the player can open it).
+    private bool OpenExportFolder()
+    {
+        try
+        {
+            var directory = _store.ExportDirectory;
+            if (string.IsNullOrWhiteSpace(directory))
+            {
+                return false;
+            }
+
+            // On a computer that has never exported, the folder does not exist yet; make it so there is somewhere to drop the file.
+            Directory.CreateDirectory(directory);
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = directory, UseShellExecute = true });
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _log.Warning("[LGT] could not open the export folder ({Kind})", ex.GetType().Name);
+            return false;
+        }
+    }
+
     private void RunExport()
     {
         _skippedLine = null;
+        _openFolderFailed = false;
         try
         {
             var directory = _store.ExportDirectory;
@@ -224,6 +259,17 @@ public sealed class LedgerSyncDialog : Window
         }
 
         Tip.Last(DialogTips.SyncRefresh);
+        ImGui.SameLine();
+        if (ImGui.Button(SyncDialogText.OpenFolderButton + "##syncOpenFolderImport"))
+        {
+            _openFolderFailed = !OpenExportFolder();
+        }
+
+        Tip.Last(DialogTips.SyncOpenFolder);
+        if (_openFolderFailed)
+        {
+            ImGui.TextColored(WarnColor, SyncDialogText.OpenFolderFailed);
+        }
 
         if (_files.Count == 0)
         {
