@@ -72,6 +72,9 @@ public static class DialogTips
     /// <summary>Past sales Sales column.</summary>
     public const string PastColSales = "How many separate sales that day's figures cover.";
 
+    /// <summary>Added under every past sales column tip (1.12.1.0): the headers sort the table.</summary>
+    public const string PastColSortHint = "Click to sort by this column. Click again to reverse, a third time for newest first.";
+
     /// <summary>Past sales Units column.</summary>
     public const string PastColUnits = "How many items those sales moved, counting every item in a stack.";
 

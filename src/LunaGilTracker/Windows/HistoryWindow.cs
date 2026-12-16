@@ -36,6 +36,9 @@ public sealed class HistoryWindow : Window
     private readonly BackgroundReadGate<WatchEntry, PastSaleDays?> _pastReads = new(TimeSpan.FromSeconds(60));
     private readonly Func<IReadOnlyList<WorldRecord>>? _reach;
     private PastSalesMetric _metric = PastSalesMetric.Lowest;
+
+    // 1.12.1.0: the table's sort. Not saved; each window opens on the default order.
+    private PastSalesSort _sort = PastSalesSort.Default;
     private volatile bool _salesFailureLogged;
     private readonly IItemNames _names;
     private readonly IClock _clock;
@@ -453,11 +456,18 @@ public sealed class HistoryWindow : Window
             for (var i = 0; i < names.Length; i++)
             {
                 ImGui.TableSetColumnIndex(i);
-                ImGui.TableHeader(names[i]);
-                Tip.Last(tips[i]);
+                var column = (PastSalesColumn)i;
+                var arrow = _sort.Column == column ? (_sort.Descending ? " v" : " ^") : string.Empty;
+                ImGui.TableHeader(names[i] + arrow);
+                if (ImGui.IsItemClicked())
+                {
+                    _sort = _sort.Click(column);
+                }
+
+                Tip.Last(tips[i] + "\n\n" + DialogTips.PastColSortHint);
             }
 
-            foreach (var d in rows)
+            foreach (var d in _sort.Apply(rows))
             {
                 ImGui.TableNextRow();
                 ImGui.TableNextColumn();

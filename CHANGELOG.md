@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.12.1.0 - 2026-12-16
+
+- New: in an item's history window you can click a column heading (Date, Quality, Low, Median, High, Sales or Units) to sort the table by it. The first click puts the biggest or latest first and shows a small arrow on the heading; a second click reverses it; a third goes back to the usual order (newest day first, normal quality before high quality). Days that tie keep the usual order. The sort is not remembered, and the graphs never change. Pointing at a heading tells you this.
+
 ## 1.12.0.0 - 2026-12-16
 
 - Changed: an item's history window now shows past sales from every world in your chosen reach (**My region** or **All data centers**), not just one. Each day shows the lowest low, the highest high and a middle price weighted by how many sales each world had; sales and units are added up. A line under the item name says how many worlds that is and how many have sales stored. A world with nothing stored adds nothing until you press **Fetch past sales** or the background download reaches it.
