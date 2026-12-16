@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.12.0.0 - 2026-12-16
+
+- Changed: an item's history window now shows past sales from every world in your chosen reach (**My region** or **All data centers**), not just one. Each day shows the lowest low, the highest high and a middle price weighted by how many sales each world had; sales and units are added up. A line under the item name says how many worlds that is and how many have sales stored. A world with nothing stored adds nothing until you press **Fetch past sales** or the background download reaches it.
+- Changed: an item on a world outside your own region still shows its own world's days, counted in that line.
+- New: a **Show** choice on the graphs: Lowest (the default), Median or Highest. The graph title follows it, and it goes back to Lowest each time the window is opened.
+- Removed: the **Listing prices** tab, the tabs and the "days shown" box in the history window. The watch list already shows the lowest current price across your reach and the Typical price. Past sales are always the last 30 days, plus today.
+- Fixed: the history window no longer holds up the game while it reads the stored past sales of many worlds. For a moment after you open it, it says "Reading the stored past sales.", and it reads again when you press **Fetch past sales** or about once a minute.
+- Fixed: if one world's stored file cannot be read, the other worlds' days still show. If it is your item's own world, a grey note above the rows says so.
+- Note: the lowest low of a day can come from a single sale on a world with few sales, and the world count in the line can include worlds the market data service does not list.
+
 ## 1.11.0.0 - 2026-12-15
 
 - Changed: the price watch list now searches your whole chosen region on every check, not just your home world. **Current lowest** shows the cheapest price anywhere in it, with the world it is on, for example `1,399 (Leviathan)`. "Is it on sale", your target price, Typical and price alerts all use that price, and an alert names the world.

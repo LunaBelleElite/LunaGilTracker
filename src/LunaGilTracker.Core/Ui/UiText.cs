@@ -1,5 +1,6 @@
 using System.Globalization;
 using LunaGilTracker.Core.CheckIn;
+using LunaGilTracker.Core.History;
 using LunaGilTracker.Core.Models;
 
 namespace LunaGilTracker.Core.Ui;
@@ -608,6 +609,39 @@ public static class UiText
                 return string.Empty;
         }
     }
+
+    /// <summary>
+    /// The line under the item name in the history window (1.12.0.0): how many worlds the past sales cover, for example
+    /// "Past sales across 5 worlds (3 with data stored).", or "Past sales for Cerberus only." when no reach was known.
+    /// </summary>
+    /// <param name="days">What was read.</param>
+    /// <returns>The text, or null when no world was read (an entry that does not watch one world).</returns>
+    public static string? PastSalesReachLine(PastSaleDays days)
+    {
+        if (days.OwnWorldOnly is { } own)
+        {
+            return "Past sales for " + own + " only.";
+        }
+
+        return days.WorldsInReach == 0
+            ? null
+            : "Past sales across " + Counted(days.WorldsInReach, "world", "worlds") + " (" + Num(days.WorldsWithData) + " with data stored).";
+    }
+
+    /// <summary>
+    /// The note above the history window's past sales (1.12.0.0) when the entry's own world could not be read but other worlds of the reach
+    /// gave rows, for example "The stored past sales of Cerberus could not be read.". With no rows at all the empty text says it instead.
+    /// </summary>
+    /// <param name="entry">The entry.</param>
+    /// <param name="days">What was read, or null.</param>
+    /// <returns>The note, or null when the own world was read or there are no rows.</returns>
+    public static string? PastSalesUnreadNote(WatchEntry entry, PastSaleDays? days) =>
+        days is { Rows.Count: > 0 } && days.FileStatus != HistoryReadStatus.Ok
+            ? "The stored past sales of " + entry.Scope.Name.Trim() + " could not be read."
+            : null;
+
+    /// <summary>What the history window shows until the first read of the reach's past sales has finished (1.12.0.0).</summary>
+    public const string PastSalesReadingLine = "Reading the stored past sales.";
 
     /// <summary>The history window's line while its one-item past-sales fetch is going, for example "Fetching past sales: data center 2 of 4.".</summary>
     /// <param name="progress">Where the run is.</param>

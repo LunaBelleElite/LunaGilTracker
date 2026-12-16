@@ -41,7 +41,7 @@ Pressing Check prices pauses that download and it carries on afterwards.
 
 For an item that watches one world, the list shows the last sale and, with past
 sales on, the sales per day. Right-click it and choose **Open history** to see a graph and table of what it
-sold for; a **Fetch past sales** button there downloads that one item's sales straight away. **Show prices across
+sold for across every world in your chosen reach; a **Fetch past sales** button there downloads that one item's sales straight away. **Show prices across
 worlds...** compares an item across the worlds you can travel to (every check already searches them all; click a heading to sort), and looking
 one up on the in-game market board saves its prices too.
 

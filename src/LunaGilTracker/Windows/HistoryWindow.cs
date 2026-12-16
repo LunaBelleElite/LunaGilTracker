@@ -4,6 +4,7 @@ using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin.Services;
 using LunaGilTracker.Core.Abstractions;
+using LunaGilTracker.Core.Backfill;
 using LunaGilTracker.Core.CheckIn;
 using LunaGilTracker.Core.Diagnostics;
 using LunaGilTracker.Core.Models;
@@ -17,31 +18,34 @@ using LunaPluginsLibrary.Ui;
 namespace LunaGilTracker.Windows;
 
 /// <summary>
-/// Per-item history view: one watch entry's past sales (graph and table) and stored listing prices (newest first), its typical price,
-/// flag reasons and data age. Opening it fetches nothing and it reads stored data only; the one thing that goes to the network is the
+/// Per-item history view: one watch entry's past sales (graphs and table), combined across every world of the chosen reach (1.12.0.0;
+/// the Listing prices tab and the "days shown" box are gone), its typical price, flag reasons and data age. Opening it fetches nothing and it reads stored data only; the one thing that goes to the network is the
 /// "Fetch past sales" button at the top (1.11.0.0), which asks for this item's past sales through the past-sales runner.
 /// Compile-checked only: how it looks and behaves in game is unverified.
 /// </summary>
 public sealed class HistoryWindow : Window
 {
-    private const int DefaultDays = 30;
+    // Past sales are a fixed 30 days and today (1.12.0.0): the "days shown" box is gone. What the box set also fed the Listing prices table, which is gone too.
+    private const int PastDays = BackfillSettings.MaxPastSalesDays;
 
     private readonly IPriceQuery _query;
     private readonly ISalesHistoryQuery? _sales;
-    private PastSaleDays? _pastDays;
-    private bool _salesFailureLogged;
+    // 2026-12-16 (1.12.0.0, review fix F1): the past sales of the whole reach (one history file per world, decoded) are read on a pool thread,
+    // one read at a time, and published with the entry they were read for. A new read starts when the window is shown, the item changes, a
+    // Fetch past sales run finishes, or a minute has passed (which picks up what a background run wrote). Null published = the read failed.
+    private readonly BackgroundReadGate<WatchEntry, PastSaleDays?> _pastReads = new(TimeSpan.FromSeconds(60));
+    private readonly Func<IReadOnlyList<WorldRecord>>? _reach;
+    private PastSalesMetric _metric = PastSalesMetric.Lowest;
+    private volatile bool _salesFailureLogged;
     private readonly IItemNames _names;
     private readonly IClock _clock;
     private readonly IPluginLog _log;
     private WatchEntry? _entry;
-    private int _days = DefaultDays;
-    private readonly PendingEdit<int> _pendingDays = new();
-    // The stored reads behind the window. Each read opens and decodes the item's history file, so they are made only when the
-    // window is shown, the item or day count changes, or this interval has passed (which also picks up a finished check).
-    private readonly RefreshGate<(WatchEntry Entry, int Days)> _gate = new(TimeSpan.FromSeconds(5));
+    // The cheap stored reads behind the window (flags and the latest capture, from the entry's own world's file). They are made only when
+    // the window is shown, the item changes, or this interval has passed (which also picks up a finished check).
+    private readonly RefreshGate<WatchEntry> _gate = new(TimeSpan.FromSeconds(5));
     private IReadOnlyList<SaleFlag> _flags = Array.Empty<SaleFlag>();
     private LatestPrice? _latest;
-    private IReadOnlyList<DayValue> _dayRows = Array.Empty<DayValue>();
     private bool _drawFailureLogged;
     private readonly Func<ThemeSettings>? _getTheme;
     private IDisposable? _style;
@@ -65,15 +69,17 @@ public sealed class HistoryWindow : Window
     /// <param name="clock">The clock, used to word the data age.</param>
     /// <param name="log">The plugin log.</param>
     /// <param name="getTheme">Supplies the colour theme, read each frame; null means the default theme.</param>
-    /// <param name="sales">Stored past sales; null leaves the Past sales tab unreadable.</param>
+    /// <param name="sales">Stored past sales; null leaves the past sales unreadable.</param>
     /// <param name="pastSales">The past-sales runner behind the Fetch past sales button; null leaves the button out.</param>
     /// <param name="snapshotWorld">Takes world data on the draw thread for a run, or null.</param>
     /// <param name="checkBusy">True while a price check is running or being set up (the button is off then); null means never.</param>
     /// <param name="homeKnown">True when a home world is known (the button is off otherwise); null means known.</param>
     /// <param name="resumeBackground">Starts the slow background run again after a one-item run had paused it.</param>
+    /// <param name="reach">Supplies the worlds of the chosen travel reach (the list the Prices Across Worlds window uses); null or empty shows the entry's own world alone.</param>
     public HistoryWindow(IPriceQuery query, IItemNames names, IClock clock, IPluginLog log, Func<ThemeSettings>? getTheme = null,
         ISalesHistoryQuery? sales = null, PastSalesRunner? pastSales = null, Func<WorldSnapshot?>? snapshotWorld = null,
-        Func<bool>? checkBusy = null, Func<bool>? homeKnown = null, Action<WorldSnapshot?>? resumeBackground = null)
+        Func<bool>? checkBusy = null, Func<bool>? homeKnown = null, Action<WorldSnapshot?>? resumeBackground = null,
+        Func<IReadOnlyList<WorldRecord>>? reach = null)
         : base("Luna Gil Tracker: History###LGTHistory")
     {
         _past = pastSales;
@@ -87,6 +93,7 @@ public sealed class HistoryWindow : Window
         _log = log;
         _getTheme = getTheme;
         _sales = sales;
+        _reach = reach;
         Size = new System.Numerics.Vector2(720, 700);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new System.Numerics.Vector2(420, 260), MaximumSize = new System.Numerics.Vector2(4000, 4000) };
@@ -112,6 +119,7 @@ public sealed class HistoryWindow : Window
     {
         _entry = entry;
         _gate.MarkDirty();
+        _pastReads.MarkDirty();
         IsOpen = true;
     }
 
@@ -141,27 +149,26 @@ public sealed class HistoryWindow : Window
             return;
         }
 
+        // The world in brackets is the one the entry watches: the flag lines and the captured line below are that world's. The past sales cover
+        // the whole reach, and the line under the name says how many worlds (the entry's own world is always one of them).
         ImGui.TextUnformatted(_names.NameOf(entry.ItemId) + "  (" + entry.Scope.Name + ")");
-        DrawFetchPastSales(entry);
-        ImGui.SetNextItemWidth(120 * ImGuiHelpers.GlobalScale);
-        // Applied on Enter, Tab, click-away or the +/- buttons; Escape cancels (not on every keystroke).
-        var shown = _pendingDays.Read("##historyDays", _days);
-        var daysChanged = ImGui.InputInt("days shown##historyDays", ref shown);
-        if (_pendingDays.Update("##historyDays", _days, shown, daysChanged, ImGui.IsItemActive(), ImGui.IsItemDeactivatedAfterEdit(), ImGui.IsKeyPressed(ImGuiKey.Escape), out var committed))
-        {
-            _days = Math.Clamp(committed, 1, 3650);
-        }
-
-        Tip.Last(DialogTips.HistoryDaysShown);
-
-        if (_gate.ShouldRefresh((entry, _days), _clock.UtcNow))
+        // Read before the line under the name is drawn; a fetch that just finished marks the gates, and the next frame reads again.
+        if (_gate.ShouldRefresh(entry, _clock.UtcNow))
         {
             ReadStored(entry);
         }
 
+        StartPastSalesRead(entry);
+        if (_pastReads.TryGet(entry, out var read) && read is not null && UiText.PastSalesReachLine(read) is { } reachLine)
+        {
+            ImGui.TextDisabled(reachLine);
+            Tip.Last(DialogTips.PastReachLine);
+        }
+
+        DrawFetchPastSales(entry);
         DrawFlags(entry);
         ImGui.Separator();
-        DrawTabs(entry);
+        DrawPastSales(entry);
     }
 
     // The button at the top: fetches this item's past sales now, whatever "Fetch past sales" says and however recently it was fetched. While
@@ -177,6 +184,7 @@ public sealed class HistoryWindow : Window
         {
             _fetchFinished = false;
             _gate.MarkDirty();
+            _pastReads.MarkDirty();
         }
 
         if (_fetching)
@@ -315,101 +323,107 @@ public sealed class HistoryWindow : Window
 
     private void ReadStored(WatchEntry entry)
     {
-        ReadPastSales(entry);
         _flags = _query.GetFlags(entry.Scope, entry.ItemId, entry.Quality);
         _latest = _query.GetLatest(entry.Scope, entry.ItemId, entry.Quality);
-        _dayRows = _query.GetDays(entry.Scope, entry.ItemId, _days)
-            .Where(d => entry.Quality == WatchQuality.Either
-                || (entry.Quality == WatchQuality.Hq) == (d.Quality == Quality.Hq))
-            .OrderByDescending(d => d.Day)
-            .ThenBy(d => d.Quality)
-            .ToList();
     }
 
-    // First in ReadStored, and caught: a failure here costs the Past sales tab only, and never leaves another item's lines there.
-    private void ReadPastSales(WatchEntry entry)
+    // Draw thread. The reach is taken here (it reads game state); the files are decoded on a pool thread. Every path that got a start
+    // completes it, so the next read can start.
+    private void StartPastSalesRead(WatchEntry entry)
     {
-        _pastDays = null;
-        if (_sales is null)
+        var now = _clock.UtcNow;
+        if (!_pastReads.TryStart(entry, now))
         {
             return;
         }
 
+        var sales = _sales;
+        if (sales is null)
+        {
+            _pastReads.Complete(entry, null);
+            return;
+        }
+
+        IReadOnlyList<WorldRecord>? reach;
         try
         {
-            _pastDays = PastSales.Days(_sales, entry, _days, _clock.UtcNow);
+            // The same reach list the Prices Across Worlds window uses; none (or an empty one) shows the entry's own world alone.
+            reach = _reach?.Invoke();
         }
         catch (Exception ex)
         {
-            if (!_salesFailureLogged)
-            {
-                _salesFailureLogged = true;
-                _log.Error("[LGT] History window could not read past sales: {Error} (further failures are not logged)", LogScrub.Error(ex));
-            }
-        }
-    }
-
-    private void DrawTabs(WatchEntry entry)
-    {
-        if (!ImGui.BeginTabBar("lgt-history-tabs"))
-        {
+            LogSalesFailure(ex);
+            _pastReads.Complete(entry, null);
             return;
         }
 
+        _ = Task.Run(() => ReadPastSales(sales, entry, reach, now));
+    }
+
+    // Pool thread: uses only its arguments, the gate's Complete and the log; no ImGui, no game state. Never throws.
+    private void ReadPastSales(ISalesHistoryQuery sales, WatchEntry entry, IReadOnlyList<WorldRecord>? reach, DateTimeOffset now)
+    {
+        PastSaleDays? days = null;
         try
         {
-            var theme = LedgerThemes.Resolve(_getTheme?.Invoke());
-            var past = TabLabel.Begin("historyTabs", "Past sales", theme);
-            Tip.Last(DialogTips.TabPastSales);
-            if (past)
-            {
-                try
-                {
-                    DrawPastSales(entry);
-                }
-                finally
-                {
-                    ImGui.EndTabItem();
-                }
-            }
-
-            var listings = TabLabel.Begin("historyTabs", "Listing prices", theme);
-            Tip.Last(DialogTips.TabListingPrices);
-            if (listings)
-            {
-                try
-                {
-                    DrawTable(entry);
-                }
-                finally
-                {
-                    ImGui.EndTabItem();
-                }
-            }
+            days = PastSales.AcrossReach(sales, entry, reach, now);
+        }
+        catch (Exception ex)
+        {
+            LogSalesFailure(ex);
         }
         finally
         {
-            ImGui.EndTabBar();
+            _pastReads.Complete(entry, days);
         }
     }
 
+    // Logged once. Called from the draw thread and the pool thread; the log may already be gone after an unload, so nothing escapes.
+    private void LogSalesFailure(Exception ex)
+    {
+        if (!_salesFailureLogged)
+        {
+            _salesFailureLogged = true;
+            try
+            {
+                _log.Error("[LGT] History window could not read past sales: {Error} (further failures are not logged)", LogScrub.Error(ex));
+            }
+            catch (Exception)
+            {
+                // Nothing else to tell it to.
+            }
+        }
+    }
+
+    // 1.12.0.0: the window's one view. The tab bar and the Listing prices tab are gone; the past sales of every world in the reach are shown.
     private void DrawPastSales(WatchEntry entry)
     {
-        var read = _pastDays;
+        if (!_pastReads.TryGet(entry, out var read))
+        {
+            ImGui.TextDisabled(UiText.PastSalesReadingLine);
+            return;
+        }
+
         if (PastSales.EmptyText(entry, read) is { } empty)
         {
             ImGui.TextDisabled(empty);
             return;
         }
 
+        if (UiText.PastSalesUnreadNote(entry, read) is { } note)
+        {
+            ImGui.TextDisabled(note);
+        }
+
         var rows = read!.Rows;
         var scale = ImGuiHelpers.GlobalScale;
         var theme = LedgerThemes.Resolve(_getTheme?.Invoke());
         var today = DateOnly.FromDateTime(_clock.UtcNow.UtcDateTime);
+        DrawMetricBox();
         foreach (var (quality, series) in SaleTrendChart.Series(rows))
         {
             var width = Math.Max(1f, ImGui.GetContentRegionAvail().X);
-            SaleTrendGraph.Draw(quality, series, _days, today, new System.Numerics.Vector2(width, 170 * scale), theme);
+            SaleTrendGraph.Draw(quality, series, PastDays, today, new System.Numerics.Vector2(width, 170 * scale), theme, _metric);
         }
 
         const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.ScrollY
@@ -468,6 +482,38 @@ public sealed class HistoryWindow : Window
         }
     }
 
+    // The "Show" box above the graphs (1.12.0.0): which price of each day the dots and line plot. Not saved; each window opens on Lowest.
+    private void DrawMetricBox()
+    {
+        ImGui.SetNextItemWidth(120 * ImGuiHelpers.GlobalScale);
+        if (ImGui.BeginCombo("Show##historyMetric", PastSalesMetrics.Label(_metric)))
+        {
+            try
+            {
+                foreach (var choice in PastSalesMetrics.All)
+                {
+                    if (ImGui.Selectable(PastSalesMetrics.Label(choice) + "##historyMetric" + (int)choice, choice == _metric))
+                    {
+                        _metric = choice;
+                    }
+
+                    Tip.Last(choice switch
+                    {
+                        PastSalesMetric.Lowest => DialogTips.PastMetricLowest,
+                        PastSalesMetric.Highest => DialogTips.PastMetricHighest,
+                        _ => DialogTips.PastMetricMedian,
+                    });
+                }
+            }
+            finally
+            {
+                ImGui.EndCombo();
+            }
+        }
+
+        Tip.Last(DialogTips.PastMetric);
+    }
+
     private void DrawFlags(WatchEntry entry)
     {
         var flags = _flags;
@@ -505,76 +551,5 @@ public sealed class HistoryWindow : Window
             Tip.Last(DialogTips.HistoryCaptured);
         }
     }
-
-    // The same as TableHeadersRow, drawn cell by cell so each header item can carry a tooltip.
-    private static void DrawHeaderRow()
-    {
-        var names = new[] { LedgerWindowText.HistoryDateHeader, "Quality", "Min", "Median", "Max", "Samples", "Kind" };
-        var tips = new[]
-        {
-            DialogTips.HistoryColDate, DialogTips.HistoryColQuality, DialogTips.HistoryColMin, DialogTips.HistoryColMedian,
-            DialogTips.HistoryColMax, DialogTips.HistoryColSamples, DialogTips.HistoryColKind,
-        };
-        ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
-        for (var i = 0; i < names.Length; i++)
-        {
-            ImGui.TableSetColumnIndex(i);
-            ImGui.TableHeader(names[i]);
-            Tip.Last(tips[i]);
-        }
-    }
-
-    private void DrawTable(WatchEntry entry)
-    {
-        var days = _dayRows;
-
-        if (days.Count == 0)
-        {
-            ImGui.TextDisabled("No stored days in this range.");
-            return;
-        }
-
-        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.ScrollY
-            | ImGuiTableFlags.Resizable;
-        if (!ImGui.BeginTable("lgt-history", 7, flags))
-        {
-            return;
-        }
-
-        try
-        {
-            ImGui.TableSetupColumn(LedgerWindowText.HistoryDateHeader);
-            ImGui.TableSetupColumn("Quality");
-            ImGui.TableSetupColumn("Min");
-            ImGui.TableSetupColumn("Median");
-            ImGui.TableSetupColumn("Max");
-            ImGui.TableSetupColumn("Samples");
-            ImGui.TableSetupColumn("Kind");
-            ImGui.TableSetupScrollFreeze(0, 1);
-            DrawHeaderRow();
-
-            foreach (var d in days)
-            {
-                ImGui.TableNextRow();
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(d.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(d.Quality == Quality.Hq ? "HQ" : "NQ");
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(UiText.GilText(d.Min));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(UiText.GilText(d.Median));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(UiText.GilText(d.Max));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(d.SampleCount.ToString(CultureInfo.InvariantCulture));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(d.IsRollup ? "rollup" : "full");
-            }
-        }
-        finally
-        {
-            ImGui.EndTable();
-        }
-    }
 }
+

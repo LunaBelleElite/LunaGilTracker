@@ -22,7 +22,8 @@ public static class SaleTrendGraph
     /// <param name="today">Today (UTC).</param>
     /// <param name="size">The whole graph's size in pixels, title and axes included.</param>
     /// <param name="theme">The colours.</param>
-    public static void Draw(Quality quality, IReadOnlyList<SaleDayValue> series, int days, DateOnly today, Vector2 size, LedgerTheme theme)
+    /// <param name="metric">Which price of each day is plotted, and named in the title.</param>
+    public static void Draw(Quality quality, IReadOnlyList<SaleDayValue> series, int days, DateOnly today, Vector2 size, LedgerTheme theme, PastSalesMetric metric)
     {
         var s = ImGuiHelpers.GlobalScale;
         var origin = ImGui.GetCursorScreenPos();
@@ -33,7 +34,7 @@ public static class SaleTrendGraph
         var hovered = ImGui.IsItemHovered();
         var mouse = ImGui.GetMousePos();
 
-        dl.AddText(origin, theme.Text, SaleTrendChart.Title(quality));
+        dl.AddText(origin, theme.Text, SaleTrendChart.Title(quality, metric));
         if (hovered && mouse.Y < origin.Y + line)
         {
             Tip.Show(DialogTips.PastGraph);
@@ -41,7 +42,7 @@ public static class SaleTrendGraph
 
         // The price labels do not depend on the size, so a first layout tells how wide the axis must be.
         static float Measure(string text) => ImGui.CalcTextSize(text).X;
-        var probe = SaleTrendChart.Layout(series, days, today, 100f, 1000f, line, Measure, dateLabels: false);
+        var probe = SaleTrendChart.Layout(series, days, today, 100f, 1000f, line, Measure, dateLabels: false, metric: metric);
         var axisW = 0f;
         foreach (var label in probe.YLabels)
         {
@@ -55,7 +56,7 @@ public static class SaleTrendGraph
             return;
         }
 
-        var layout = SaleTrendChart.Layout(series, days, today, plotMax.X - plotMin.X, plotMax.Y - plotMin.Y, line, Measure);
+        var layout = SaleTrendChart.Layout(series, days, today, plotMax.X - plotMin.X, plotMax.Y - plotMin.Y, line, Measure, metric: metric);
 
         foreach (var label in layout.YLabels)
         {

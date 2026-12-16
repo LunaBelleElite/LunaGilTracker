@@ -189,7 +189,8 @@ public sealed class Plugin : IDalamudPlugin
                 () => check?.SnapshotWorld(),
                 () => _main?.CheckInProgress ?? false,
                 () => world?.HomeWorldId is not null,
-                w => _main?.ResumePastSales(w)));
+                w => _main?.ResumePastSales(w),
+                () => world is null ? Array.Empty<Core.Models.WorldRecord>() : TravelReachResolver.Resolve(_config.Settings.ReachKind, world).Worlds));
         }
 
         // OI-128 (2026-12-12): every character and retainer name the plugin sees is remembered, so the report can still replace it later.

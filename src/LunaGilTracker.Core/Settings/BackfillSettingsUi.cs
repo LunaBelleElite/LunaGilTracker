@@ -22,8 +22,9 @@ public static class BackfillSettingsUi
     /// <summary>The past-sales checkbox tooltip.</summary>
     // Superseded 2026-12-15 (1.11.0.0): was "Also downloads past sales from the market data service for each item a check looks up. This is one more request per item." (a check no longer fetches past sales; this only turns the automatic background fetch on or off)
     // Superseded 2026-12-15 (1.11.0.0, final polish): ended "...from all worlds in your reach, one item at a time. The history button always works." (untrue while that button is disabled)
+    // Superseded 2026-12-16 (1.12.0.0): ended "...from your reach, one item at a time. Each item's history has a button too." (the history window now shows all worlds of your reach)
     public const string FetchPastSalesTip =
-        "After a check, slowly downloads up to 30 days of past sales per watched item from your reach, one item at a time. Each item's history has a button too.";
+        "After a check, slowly downloads up to 30 days of past sales per watched item from your reach. An item's history shows all those worlds and has a button too.";
 
     /// <summary>The history-days input label.</summary>
     // 2026-12-15 (1.11.0.0): was "Days of past sales on first fetch" (at most 30 days are fetched per item, whatever is set).

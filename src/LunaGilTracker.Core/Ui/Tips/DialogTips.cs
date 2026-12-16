@@ -8,9 +8,6 @@ public static class DialogTips
 {
     // ---- History window ----
 
-    /// <summary>The "days shown" box.</summary>
-    public const string HistoryDaysShown = "How many past days to show below, from 1 to 3650. The Past sales graph and table show today on top of them.";
-
     /// <summary>A current / typical / data age line.</summary>
     public const string HistoryFlagLine = "Current: lowest price at the last check. Typical: the middle of recent days' prices, not today. Data age: how old the price data is.";
 
@@ -34,36 +31,27 @@ public static class DialogTips
     public const string HistoryFetchPastSalesCancel =
         "Stops fetching past sales for this item. What was already saved is kept.";
 
-    /// <summary>Date column.</summary>
-    public const string HistoryColDate = "The day the prices were recorded. Days follow UTC (world clock time), not your local time.";
+    // 2026-12-16 (1.12.0.0): removed with the days shown box and the Listing prices tab: HistoryDaysShown, TabListingPrices, TabPastSales (the tab is gone; its words moved to PastReachLine)
+    // and the seven HistoryCol tips (HistoryColDate, ...Quality, ...Min, ...Median, ...Max, ...Samples, ...Kind) of that tab's table. Added: PastReachLine, PastMetric and its three choices.
 
-    /// <summary>Quality column.</summary>
-    public const string HistoryColQuality = "HQ or NQ. High quality and normal quality prices are kept apart.";
+    /// <summary>The line under the item name: which worlds the past sales cover.</summary>
+    public const string PastReachLine = "Sales stored for this item on each world in your reach, combined by day. From Fetch past sales, slowly after a check if on, or seen on the market board.";
 
-    /// <summary>Min column.</summary>
-    public const string HistoryColMin = "The lowest listing price seen on that day, in gil.";
+    /// <summary>The Show box above the graphs.</summary>
+    public const string PastMetric = "Which price of each day the graphs plot: the cheapest sale, the middle sale or the most expensive sale. The table lists all three.";
 
-    /// <summary>Median column.</summary>
-    public const string HistoryColMedian = "The middle of the lowest prices seen at each check that day, in gil. One odd listing changes it much less than it changes Min or Max.";
+    /// <summary>The Lowest choice of the Show box.</summary>
+    public const string PastMetricLowest = "The cheapest sale of each day, per unit, in gil. Prices wildly off that day's middle may be left out.";
 
-    /// <summary>Max column.</summary>
-    public const string HistoryColMax = "The highest listing price seen on that day, in gil.";
+    /// <summary>The Median choice of the Show box.</summary>
+    public const string PastMetricMedian = "The middle sale price of each day, per unit, in gil. Across several worlds it is worked out from each world's middle price.";
 
-    /// <summary>Samples column.</summary>
-    public const string HistoryColSamples = "How many stored price readings the figures for that day are based on.";
-
-    /// <summary>Kind column.</summary>
-    public const string HistoryColKind = "Full: every price check from that day is kept. Rollup: an older day, shortened to one summary.";
-
-    /// <summary>The Past sales tab.</summary>
-    // Superseded 2026-12-15 (1.11.0.0): was "Sales stored for this item on its world, by day. Stored by Check prices with past sales on, or seen on the market board." (a check no longer fetches past sales)
-    public const string TabPastSales = "Sales stored for this item on its world, by day. From the Fetch past sales button, slowly after a check if that setting is on, or seen on the market board.";
-
-    /// <summary>The Listing prices tab.</summary>
-    public const string TabListingPrices = "Listing prices stored by your checks or seen on the market board, summed up by day.";
+    /// <summary>The Highest choice of the Show box.</summary>
+    public const string PastMetricHighest = "The most expensive sale of each day, per unit, in gil. Prices wildly off that day's middle may be left out.";
 
     /// <summary>The past-sales price graph.</summary>
-    public const string PastGraph = "Each dot is a day's middle sale price per unit, in gil. A triangle is far off the rest. The line runs on across days with no stored sales. Hover for that day.";
+    // Superseded 2026-12-16 (1.12.0.0): was "Each dot is a day's middle sale price per unit, in gil. A triangle is far off the rest. The line runs on across days with no stored sales. Hover for that day." (the graphs now plot the price picked in Show)
+    public const string PastGraph = "Each dot is a day's price per unit, in gil, picked in Show. A triangle is far off the rest. The line runs on across days with no stored sales. Hover for a day.";
 
     /// <summary>Past sales Date column.</summary>
     public const string PastColDate = "The day of the sales. Days follow UTC (world clock time), not your local time. Today's row can still change.";
@@ -75,7 +63,8 @@ public static class DialogTips
     public const string PastColLow = "The cheapest sale that day, per unit, in gil. Prices wildly off that day's middle may be left out.";
 
     /// <summary>Past sales Median column.</summary>
-    public const string PastColMedian = "The middle sale price that day, per unit, in gil.";
+    // Superseded 2026-12-16 (1.12.0.0): was "The middle sale price that day, per unit, in gil." (the table now combines the worlds of your reach)
+    public const string PastColMedian = "The middle sale price that day, per unit, in gil. Across several worlds it is worked out from each world's middle price.";
 
     /// <summary>Past sales High column.</summary>
     public const string PastColHigh = "The most expensive sale that day, per unit, in gil. Prices wildly off that day's middle may be left out.";

@@ -73,8 +73,10 @@ public static class SaleTrendChart
 
     /// <summary>The heading over a graph.</summary>
     /// <param name="quality">The quality.</param>
+    /// <param name="metric">Which price of the day the graph plots; the median when not given (the graph before 1.12.0.0).</param>
     /// <returns>The text.</returns>
-    public static string Title(Quality quality) => (quality == Quality.Hq ? "HQ" : "NQ") + " daily median price (gil)";
+    public static string Title(Quality quality, PastSalesMetric metric = PastSalesMetric.Median) =>
+        (quality == Quality.Hq ? "HQ" : "NQ") + " daily " + PastSalesMetrics.Label(metric).ToLowerInvariant() + " price (gil)";
 
     private const string SoFarToday = ", so far today";
 
@@ -120,10 +122,11 @@ public static class SaleTrendChart
     /// <param name="lineHeight">Text line height.</param>
     /// <param name="measure">Text width.</param>
     /// <param name="dateLabels">False to skip the date labels, for a pass that only needs the price labels.</param>
+    /// <param name="metric">Which price of the day is plotted; the median when not given (the graph before 1.12.0.0).</param>
     /// <returns>The layout.</returns>
     public static SaleTrendLayout Layout(
         IReadOnlyList<SaleDayValue> series, int days, DateOnly today, float width, float height, float lineHeight,
-        Func<string, float> measure, bool dateLabels = true)
+        Func<string, float> measure, bool dateLabels = true, PastSalesMetric metric = PastSalesMetric.Median)
     {
         var first = today.AddDays(-days);
         var shown = series.Where(d => d.Day >= first && d.Day <= today).ToList();
@@ -134,17 +137,23 @@ public static class SaleTrendChart
 
         // A day priced far off the rest would flatten every other dot (OI-152), so the price scale is fitted to the other
         // days, and that day is pinned to the plot's edge and marked. With under three days none can be called the odd one.
-        long? typical = shown.Count >= SaleDaySeries.OutlierMinLines ? Median.Of(shown.Select(d => d.Median)) : null;
+        // 1.12.0.0: the figure is the chosen price of each day (lowest, median or highest), the median before.
+        long? typical = shown.Count >= SaleDaySeries.OutlierMinLines ? Median.Of(shown.Select(d => PastSalesMetrics.ValueOf(d, metric))) : null;
 
-        // The gil graph's own scale and tick maths, one axis slot per day, fed the median as the only value.
-        var values = shown.Where(d => ClipOf(d.Median, typical) == SaleTrendClip.None)
-            .Select(d => new BalancePoint(default, default, d.Median, d.Median, d.Median, 0, 0, 0, 0)).ToList();
+        // The gil graph's own scale and tick maths, one axis slot per day, fed the chosen price as the only value.
+        var values = shown.Where(d => ClipOf(PastSalesMetrics.ValueOf(d, metric), typical) == SaleTrendClip.None)
+            .Select(d =>
+            {
+                var v = PastSalesMetrics.ValueOf(d, metric);
+                return new BalancePoint(default, default, v, v, v, 0, 0, 0, 0);
+            }).ToList();
         var scale = ChartLayout.Create(values, GilViewKind.Balance, width, height, slots: days + 1);
         var points = shown
             .Select(d =>
             {
-                var clip = ClipOf(d.Median, typical);
-                var y = clip switch { SaleTrendClip.Above => 0f, SaleTrendClip.Below => height, _ => scale.ValueToY(d.Median) };
+                var value = PastSalesMetrics.ValueOf(d, metric);
+                var clip = ClipOf(value, typical);
+                var y = clip switch { SaleTrendClip.Above => 0f, SaleTrendClip.Below => height, _ => scale.ValueToY(value) };
                 return new SaleTrendPoint(d, scale.IndexToX(d.Day.DayNumber - first.DayNumber), y) { Clip = clip };
             })
             .ToList();
@@ -154,11 +163,11 @@ public static class SaleTrendChart
         return new(points, PriceLabels(scale, lineHeight), dates);
     }
 
-    // The outlier rule's factor and arithmetic, applied to day medians instead of single sales.
-    private static SaleTrendClip ClipOf(long median, long? typical) =>
+    // The outlier rule's factor and arithmetic, applied to the day figures of the chosen price instead of single sales.
+    private static SaleTrendClip ClipOf(long value, long? typical) =>
         typical is not { } m ? SaleTrendClip.None
-        : median > (Int128)m * SaleDaySeries.OutlierFactor ? SaleTrendClip.Above
-        : median < m / SaleDaySeries.OutlierFactor ? SaleTrendClip.Below
+        : value > (Int128)m * SaleDaySeries.OutlierFactor ? SaleTrendClip.Above
+        : value < m / SaleDaySeries.OutlierFactor ? SaleTrendClip.Below
         : SaleTrendClip.None;
 
     // Ticks are ascending, so their y falls; one too close to the one below it is dropped.
