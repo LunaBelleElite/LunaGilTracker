@@ -401,13 +401,13 @@ public sealed class Plugin : IDalamudPlugin
         _logFile?.Dispose();
     }
 
-    // The shared library's tabbed window: our tabs, then its Appearance tab. The report tab is there only when reports can be made.
+    // The shared library's tabbed window: General, its Appearance tab, then the report tab (after Appearance). The report tab is there only when reports can be made.
     private LunaSettingsWindow BuildSettingsWindow(SettingsTabs tabs, DiagnosticReportWriter? report, string? themesFolder)
     {
         var extra = new List<SettingsTab> { new(SettingsLabels.GeneralTab, tabs.DrawGeneral, SettingsTips.GeneralTab) };
         if (report is not null)
         {
-            extra.Add(new SettingsTab(DiagnosticText.Heading, tabs.DrawDiagnostics, SettingsTips.DiagnosticReportTab));
+            extra.Add(new SettingsTab(DiagnosticText.Heading, tabs.DrawDiagnostics, SettingsTips.DiagnosticReportTab, AfterAppearance: true));
         }
 
         return new LunaSettingsWindow(new PluginLook

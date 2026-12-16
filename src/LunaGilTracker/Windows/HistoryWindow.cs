@@ -181,7 +181,8 @@ public sealed class HistoryWindow : Window
 
         try
         {
-            var past = ImGui.BeginTabItem("Past sales");
+            var theme = LedgerThemes.Resolve(_getTheme?.Invoke());
+            var past = TabLabel.Begin("historyTabs", "Past sales", theme);
             Tip.Last(DialogTips.TabPastSales);
             if (past)
             {
@@ -195,7 +196,7 @@ public sealed class HistoryWindow : Window
                 }
             }
 
-            var listings = ImGui.BeginTabItem("Listing prices");
+            var listings = TabLabel.Begin("historyTabs", "Listing prices", theme);
             Tip.Last(DialogTips.TabListingPrices);
             if (listings)
             {

@@ -51,6 +51,33 @@ public static class ThemeSurfaces
     /// <returns>The packed colour.</returns>
     public static uint HoveredTabColour(LedgerTheme theme) => ReadableFill(theme, theme.Accent, 0.4);
 
+    /// <summary>
+    /// The colour to draw a label in on a fill: the theme's text colour when that reads on the fill, otherwise whichever of
+    /// the page colour, black and white reads best. Used where a fill is picked by state (a selected tab, a switched-on button)
+    /// and so can be light on a theme whose text is light.
+    /// </summary>
+    /// <param name="theme">The theme.</param>
+    /// <param name="fill">The packed colour behind the label.</param>
+    /// <returns>The packed label colour.</returns>
+    public static uint LabelOn(LedgerTheme theme, uint fill)
+    {
+        if (Contrast(theme.Text, fill) >= MinTextContrast)
+        {
+            return theme.Text;
+        }
+
+        var best = theme.Page;
+        foreach (var candidate in new[] { 0xFF000000u, 0xFFFFFFFFu })
+        {
+            if (Contrast(candidate, fill) > Contrast(best, fill))
+            {
+                best = candidate;
+            }
+        }
+
+        return best;
+    }
+
     /// <summary>The WCAG contrast ratio between two colours.</summary>
     /// <param name="a">The first packed colour.</param>
     /// <param name="b">The second packed colour.</param>

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.0.3 - 2026-12-15
+
+- Fixed: the text on the selected tab is now readable in the settings window, the ledger window and the history window, whatever theme you use. It can take one frame to catch up right after you click a tab.
+- Changed: in Settings, the Appearance tab now sits before Diagnostic report.
+
 ## 1.10.0.2 - 2026-12-15
 
 - New: the sync window has an **Open folder** button, under the line shown after you save a sync file and next to Refresh. It opens the folder the sync files live in, and creates it first if you have never saved one on this computer, so you know where to drop the file.

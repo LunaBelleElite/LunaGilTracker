@@ -3,6 +3,6 @@
     <LangVersion>latest</LangVersion>
     <!-- Single source of truth for the plugin build version. Must equal the top
          CHANGELOG.md header, without -dev. -->
-    <Version>1.10.0.2</Version>
+    <Version>1.10.0.3</Version>
   </PropertyGroup>
 </Project>

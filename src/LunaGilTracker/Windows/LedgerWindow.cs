@@ -681,9 +681,9 @@ public sealed class LedgerWindow : Window
         }
     }
 
-    private static void DrawTab(string title, string tip, Action body)
+    private void DrawTab(string title, string tip, Action body)
     {
-        var open = ImGui.BeginTabItem(title);
+        var open = TabLabel.Begin("ledgerTabs", title, LedgerThemes.Resolve(_getTheme?.Invoke()));
         Tip.Last(tip);
         if (!open)
         {
