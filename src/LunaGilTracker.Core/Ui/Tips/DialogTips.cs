@@ -17,6 +17,23 @@ public static class DialogTips
     /// <summary>The "newest stored price captured" line.</summary>
     public const string HistoryCaptured = "When the price the list shows for this entry was stored. Opening this window fetches nothing.";
 
+    // 2026-12-15 (1.11.0.0): the four tips of the history window's Fetch past sales button (new).
+    /// <summary>The Fetch past sales button at the top of the history window.</summary>
+    public const string HistoryFetchPastSales =
+        "Fetches up to 30 days of past sales for this item from every world in your chosen reach, even if Fetch past sales is off. Takes a few seconds per data center.";
+
+    /// <summary>The Fetch past sales button when no home world is known.</summary>
+    public const string HistoryFetchPastSalesNoHome =
+        "Past sales need your home world to be known. Log in to a character first.";
+
+    /// <summary>The Fetch past sales button while a price check is running.</summary>
+    public const string HistoryFetchPastSalesChecking =
+        "A price check is running. Fetch past sales again when it ends.";
+
+    /// <summary>The Cancel button shown while the history window fetches past sales.</summary>
+    public const string HistoryFetchPastSalesCancel =
+        "Stops fetching past sales for this item. What was already saved is kept.";
+
     /// <summary>Date column.</summary>
     public const string HistoryColDate = "The day the prices were recorded. Days follow UTC (world clock time), not your local time.";
 
@@ -39,7 +56,8 @@ public static class DialogTips
     public const string HistoryColKind = "Full: every price check from that day is kept. Rollup: an older day, shortened to one summary.";
 
     /// <summary>The Past sales tab.</summary>
-    public const string TabPastSales = "Sales stored for this item on its world, by day. Stored by Check prices with past sales on, or seen on the market board.";
+    // Superseded 2026-12-15 (1.11.0.0): was "Sales stored for this item on its world, by day. Stored by Check prices with past sales on, or seen on the market board." (a check no longer fetches past sales)
+    public const string TabPastSales = "Sales stored for this item on its world, by day. From the Fetch past sales button, slowly after a check if that setting is on, or seen on the market board.";
 
     /// <summary>The Listing prices tab.</summary>
     public const string TabListingPrices = "Listing prices stored by your checks or seen on the market board, summed up by day.";

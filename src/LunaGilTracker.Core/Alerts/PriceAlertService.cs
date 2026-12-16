@@ -96,7 +96,7 @@ public sealed class PriceAlertService
 
             // Off the game thread on purpose: this reads stored history, one file per item and world.
             var found = await Task.Run(() => PriceAlertFinder.Find(
-                watch, asked, Sight(summary, asked), _store, settings.ToRuleSettings(), read, settings.TrackAcrossWorlds, _clock.UtcNow, checkStartedAt))
+                watch, asked, Sight(summary, asked, settings.ReachKind == TravelReachKind.CrossWorld), _store, settings.ToRuleSettings(), read, _clock.UtcNow, checkStartedAt))
                 .ConfigureAwait(false);
             var alerts = _memory.Filter(found);
             if (alerts.Count > 0)
@@ -132,7 +132,7 @@ public sealed class PriceAlertService
     }
 
     // Anything not positively seen counts as unseen: a failed, unsent or unstored request must not re-arm an alert.
-    private static PriceAlertSight Sight(CheckInSummary summary, IReadOnlyList<(MarketScope Scope, uint ItemId)> asked)
+    private static PriceAlertSight Sight(CheckInSummary summary, IReadOnlyList<(MarketScope Scope, uint ItemId)> asked, bool regionCoversReach)
     {
         var unstored = summary.WriteProblems.Select(p => p.ItemId).ToHashSet();
         var missed = summary.FailedItems.Concat(asked.Where(a => unstored.Contains(a.ItemId))).ToHashSet();
@@ -142,7 +142,7 @@ public sealed class PriceAlertService
         var complete = asked.Select(a => a.ItemId)
             .Where(id => reach.Count > 0 && !unstored.Contains(id) && reach.All(dc => seen.Contains((dc.ToUpperInvariant(), id))))
             .ToHashSet();
-        return new PriceAlertSight(missed, complete);
+        return new PriceAlertSight(missed, complete) { RegionCoversReach = regionCoversReach };
     }
 
     // Game thread only. Each channel and each line is tried on its own.

@@ -59,7 +59,11 @@ public sealed record HistoryReadResult(
 /// <c>spd</c> (numbers), <c>n</c> (listing count), <c>dtStandIn</c> (<see cref="PriceSnapshot.DataTimeIsStandIn"/>,
 /// written only when true; an older build ignores it), <c>minDcW</c>, <c>minRgW</c>
 /// (<see cref="PriceSnapshot.MinListingDataCenterWorldId"/>, <see cref="PriceSnapshot.MinListingRegionWorldId"/>; an older
-/// build ignores them and drops them when it rewrites the file). The scope and item come from the header, not from the line.</para>
+/// build ignores them and drops them when it rewrites the file), and since 1.11.0.0 <c>minReach</c>, <c>minReachW</c>
+/// (<see cref="PriceSnapshot.MinListingReach"/>, <see cref="PriceSnapshot.MinListingReachWorldId"/>; same rule, and the format
+/// number is unchanged: a line without them reads exactly as before), and since the 2026-12-15 review fix <c>minDcT</c>, <c>minRgT</c>,
+/// <c>minReachT</c> (<see cref="PriceSnapshot.MinListingDataCenterDataTime"/>, <see cref="PriceSnapshot.MinListingRegionDataTime"/>,
+/// <see cref="PriceSnapshot.MinListingReachDataTime"/>: when the world holding that figure last uploaded; same additive rule). The scope and item come from the header, not from the line.</para>
 /// <para><c>sale</c> (<see cref="SaleLine"/>): required <c>q</c>, <c>at</c> (SoldAt), <c>price</c>, <c>qty</c>, <c>cap</c> (CapturedAt);
 /// optional <c>src</c> (a <see cref="SaleSource"/> name; absent means InGame).</para>
 /// <para><c>day</c> (<see cref="DayLine"/>): required <c>q</c>, <c>rk</c> (<see cref="RollupKind"/>), <c>day</c>
@@ -256,7 +260,12 @@ public static class HistoryCodec
             || !Opt(o, "n", Int, out var n)
             || !Opt(o, "dtStandIn", Bool, out var standIn)
             || !Opt(o, "minDcW", UInt, out var minDcWorld)
-            || !Opt(o, "minRgW", UInt, out var minRgWorld))
+            || !Opt(o, "minRgW", UInt, out var minRgWorld)
+            || !Opt(o, "minReach", Lng, out var minReach)
+            || !Opt(o, "minReachW", UInt, out var minReachWorld)
+            || !Opt(o, "minDcT", Time, out var minDcTime)
+            || !Opt(o, "minRgT", Time, out var minRgTime)
+            || !Opt(o, "minReachT", Time, out var minReachTime))
         {
             return null;
         }
@@ -266,6 +275,11 @@ public static class HistoryCodec
             DataTimeIsStandIn = standIn ?? false,
             MinListingDataCenterWorldId = minDcWorld,
             MinListingRegionWorldId = minRgWorld,
+            MinListingReach = minReach,
+            MinListingReachWorldId = minReachWorld,
+            MinListingDataCenterDataTime = minDcTime,
+            MinListingRegionDataTime = minRgTime,
+            MinListingReachDataTime = minReachTime,
         });
     }
 
@@ -414,6 +428,11 @@ public static class HistoryCodec
                 if (s.MinListingRegion is { } c) { w.WriteNumber("minRg", c); }
                 if (s.MinListingDataCenterWorldId is { } bw) { w.WriteNumber("minDcW", bw); }
                 if (s.MinListingRegionWorldId is { } cw) { w.WriteNumber("minRgW", cw); }
+                if (s.MinListingReach is { } rc) { w.WriteNumber("minReach", rc); }
+                if (s.MinListingReachWorldId is { } rw) { w.WriteNumber("minReachW", rw); }
+                if (s.MinListingDataCenterDataTime is { } dct) { w.WriteString("minDcT", T(dct)); }
+                if (s.MinListingRegionDataTime is { } rgt) { w.WriteString("minRgT", T(rgt)); }
+                if (s.MinListingReachDataTime is { } rct) { w.WriteString("minReachT", T(rct)); }
                 if (s.AverageSale is { } d) { w.WriteNumber("avg", d); }
                 if (s.SalesPerDay is { } e) { w.WriteNumber("spd", e); }
                 if (s.ListingCount is { } n) { w.WriteNumber("n", n); }

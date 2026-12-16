@@ -25,8 +25,6 @@ namespace LunaGilTracker.Windows;
 /// </summary>
 public sealed class SettingsTabs
 {
-    private static readonly string[] JudgeByNames = { SettingsLabels.JudgeByOwnScope, SettingsLabels.JudgeByDataCenter };
-
     private readonly TrackerSettings _settings;
     private readonly TrackerSettings _defaults = new();
     private readonly Action _save;
@@ -34,7 +32,6 @@ public sealed class SettingsTabs
     private readonly Action<LedgerSettings> _setLedger;
     private readonly IPluginLog _log;
     private readonly Func<ThemeSettings>? _getTheme;
-    private readonly Func<IReadOnlyList<WorldChoice>>? _getWorldChoices;
     private readonly Func<IReadOnlyList<RowEvidenceSummary>>? _getEvidence;
     private readonly Func<int>? _getDiscoveryCount;
     private IReadOnlyList<RowEvidenceSummary>? _evidenceShown;
@@ -43,7 +40,6 @@ public sealed class SettingsTabs
     private ThemeSettings _fallbackTheme = new();
     private readonly PendingEdit<int> _pendingInts = new();
     private readonly PendingEdit<double> _pendingDoubles = new();
-    private readonly PendingEdit<string> _pendingTexts = new();
     private bool _drawFailureLogged;
     private readonly Func<string?, bool>? _startReport;
     private readonly Func<bool>? _reportRunning;
@@ -60,7 +56,6 @@ public sealed class SettingsTabs
     /// <param name="setLedger">Stores new ledger settings in the configuration; the tab then calls <paramref name="save"/>.</param>
     /// <param name="log">The plugin log.</param>
     /// <param name="getTheme">Reads the stored theme settings, read afresh each frame; when null a default theme held here is used.</param>
-    /// <param name="getWorldChoices">Reads the worlds the default-world combo offers (the same list the add box uses). It must make no request and should return the same list reference until something changes; when null or empty the combo is disabled and reads "Log in to pick a world".</param>
     /// <param name="getEvidence">Reads the row evidence summaries for the read-only "Gil message rows" section; it must be cheap (the service hands back a copy it already holds) and should return the same list reference until something changes. When null the section shows no rows.</param>
     /// <param name="getDiscoveryCount">Reads how many discovery log lines the logged-in character has; only the count, never the lines. When null the count reads 0.</param>
     /// <param name="startReport">Starts a diagnostic report with the player's note (made off the draw thread); false when one is already running. When null the Diagnostic report tab draws nothing, and the plugin does not add it.</param>
@@ -69,7 +64,6 @@ public sealed class SettingsTabs
     /// <param name="testAlert">Sends a sample price alert through the switches that are on; when null the button is not drawn.</param>
     public SettingsTabs(TrackerSettings settings, Action save, Func<LedgerSettings> getLedger, Action<LedgerSettings> setLedger, IPluginLog log,
         Func<ThemeSettings>? getTheme = null,
-        Func<IReadOnlyList<WorldChoice>>? getWorldChoices = null,
         Func<IReadOnlyList<RowEvidenceSummary>>? getEvidence = null, Func<int>? getDiscoveryCount = null,
         Func<string?, bool>? startReport = null, Func<bool>? reportRunning = null, Func<DiagnosticWriteResult?>? lastReport = null,
         Action? testAlert = null)
@@ -80,7 +74,6 @@ public sealed class SettingsTabs
         _setLedger = setLedger;
         _log = log;
         _getTheme = getTheme;
-        _getWorldChoices = getWorldChoices;
         _getEvidence = getEvidence;
         _getDiscoveryCount = getDiscoveryCount;
         _startReport = startReport;
@@ -135,10 +128,6 @@ public sealed class SettingsTabs
             DoubleRow(SettingsLabels.ThinSalesPerDay, SettingsLabels.ThinSalesPerDayId, _settings.ThinSalesPerDay, _defaults.ThinSalesPerDay, "", v => _settings.ThinSalesPerDay = v, SettingsTips.ThinSalesPerDay);
             DoubleRow(SettingsLabels.StaleAfterHours, SettingsLabels.StaleAfterHoursId, _settings.StaleAfterHours, _defaults.StaleAfterHours, "", v => _settings.StaleAfterHours = v, SettingsTips.StaleAfterHours);
             BoolRow(SettingsLabels.SuppressOnThinSales, SettingsLabels.SuppressOnThinSalesId, _settings.SuppressOnThinSales, _defaults.SuppressOnThinSales, v => _settings.SuppressOnThinSales = v, SettingsTips.SuppressOnThinSales);
-            ComboRow(SettingsLabels.JudgeBy, SettingsLabels.JudgeById, JudgeByNames, (int)_settings.JudgeBy, (int)_defaults.JudgeBy, v => _settings.JudgeBy = (JudgeBy)v, SettingsTips.JudgeBy);
-
-            ImGui.Separator(); ImGui.TextUnformatted("New entries");
-            DefaultWorldRow();
         }
 
         if (Widgets.Section(SettingsLabels.AlertsHeading, SettingsTips.AlertsHeading))
@@ -199,79 +188,11 @@ public sealed class SettingsTabs
         Tip(SettingsTips.MinDaysWarning);
     }
 
-    private const string DefaultWorldLabel = "Default world";
-    private const string NoWorldsText = "Log in to pick a world";
-
-    // One combo that mirrors the add box: the same world list, home first. The stored value is only rewritten when the
-    // player picks; a stale name or an old data-center kind just shows the resolved choice (home).
-    private void DefaultWorldRow()
-    {
-        var choices = _getWorldChoices?.Invoke() ?? Array.Empty<WorldChoice>();
-        var id = "##" + DefaultWorldLabel;
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        if (choices.Count == 0)
-        {
-            ImGui.BeginDisabled();
-            bool open;
-            try
-            {
-                open = ImGui.BeginCombo(id, NoWorldsText);
-            }
-            finally
-            {
-                ImGui.EndDisabled();
-            }
-
-            if (open)
-            {
-                ImGui.EndCombo();
-            }
-
-            TipHelper.Last(SettingsTips.DefaultWorld);
-        }
-        else
-        {
-            var home = choices.FirstOrDefault(c => c.IsHome)?.Id;
-            var shown = DefaultWorld.Shown(_settings, choices, home);
-            if (ImGui.BeginCombo(id, shown?.Label ?? "Pick a world"))
-            {
-                try
-                {
-                    foreach (var choice in choices)
-                    {
-                        var isSelected = shown is not null && shown.Id == choice.Id;
-                        if (ImGui.Selectable(choice.Label + "###dw" + choice.Id.ToString(CultureInfo.InvariantCulture), isSelected))
-                        {
-                            var picked = choice;
-                            Apply(() => DefaultWorld.Pick(_settings, picked));
-                        }
-                    }
-                }
-                finally
-                {
-                    ImGui.EndCombo();
-                }
-            }
-
-            Tip(SettingsTips.DefaultWorld);
-        }
-
-        RowTail(DefaultWorldLabel, "your home world", DefaultWorld.IsChanged(_settings), () => Apply(() => DefaultWorld.Reset(_settings)), DefaultWorldLabel);
-    }
-
     private ThemeSettings CurrentTheme() => _getTheme?.Invoke() ?? _fallbackTheme;
 
     private void DrawBackfill()
     {
         ImGui.Separator(); ImGui.TextUnformatted(BackfillSettingsUi.GroupTitle);
-
-        var track = _settings.TrackAcrossWorlds;
-        if (ImGui.Checkbox(BackfillSettingsUi.TrackAcrossWorldsLabel + "##backfill", ref track))
-        {
-            Apply(() => _settings.TrackAcrossWorlds = track);
-        }
-
-        Tip(BackfillSettingsUi.TrackAcrossWorldsTip);
 
         var past = _settings.FetchPastSales;
         if (ImGui.Checkbox(BackfillSettingsUi.FetchPastSalesLabel + "##backfill", ref past))
@@ -490,38 +411,6 @@ public sealed class SettingsTabs
         Tip(tip);
 
         RowTail(label, def ? "on" : "off", value != def, () => Apply(() => set(def)), idKey);
-    }
-
-    private void ComboRow(string label, string idKey, string[] names, int value, int def, Action<int> set, string tip)
-    {
-        var v = value;
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        if (ImGui.Combo("##" + idKey, ref v, names, names.Length))
-        {
-            Apply(() => set(v));
-        }
-
-        var defName = def >= 0 && def < names.Length ? names[def] : def.ToString(CultureInfo.InvariantCulture);
-        Tip(tip);
-
-        RowTail(label, defName, value != def, () => Apply(() => set(def)), idKey);
-    }
-
-    private void TextRow(string label, string idKey, string value, string def, Action<string> set, string tip)
-    {
-        var id = "##" + idKey;
-        var stored = value ?? string.Empty;
-        var v = _pendingTexts.Read(id, stored);
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        var changed = ImGui.InputText(id, ref v, 64);
-        if (_pendingTexts.Update(id, stored, v, changed, ImGui.IsItemActive(), ImGui.IsItemDeactivatedAfterEdit(), EscapePressed(), out var commit))
-        {
-            Apply(() => set(commit.Trim()));
-        }
-
-        Tip(tip);
-
-        RowTail(label, def.Length == 0 ? "(empty)" : def, value != def, () => Apply(() => set(def)), idKey);
     }
 
     private static void RowTail(string label, string defText, bool changed, Action reset, string id)

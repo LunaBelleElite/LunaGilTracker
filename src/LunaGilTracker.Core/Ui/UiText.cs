@@ -1,4 +1,5 @@
 using System.Globalization;
+using LunaGilTracker.Core.CheckIn;
 using LunaGilTracker.Core.Models;
 
 namespace LunaGilTracker.Core.Ui;
@@ -8,6 +9,9 @@ public static class UiText
 {
     /// <summary>The small marker on a row whose last check failed.</summary>
     public const string LastCheckFailedMarker = "last check failed";
+
+    /// <summary>Shown instead of the progress line while a running past-sales download stops so a check can start (1.11.0.0).</summary>
+    public const string PastSalesPausingForCheckText = "Pausing past sales so the check can start.";
 
     private const string Dash = "-";
     private const string JustNow = "just now";
@@ -151,15 +155,17 @@ public static class UiText
         => "Needs " + Num(daysRequired) + (daysRequired == 1 ? " day" : " days") + " of history; has " + Num(daysFound) + ".";
 
     /// <summary>
-    /// The Current lowest column: the price, with "(in game, world)" when it came from a capture, and the quality first in
+    /// The Current lowest column: the price, with "(in game, world)" when it came from a capture or the holder of the reach lowest
+    /// ("1,399 (Leviathan)") otherwise, and the quality first in
     /// those brackets when one is given.
     /// </summary>
     /// <param name="price">The price, or null.</param>
     /// <param name="inGame">True when the price came from an in-game capture.</param>
     /// <param name="world">The world the capture was seen on.</param>
     /// <param name="quality">The price's quality, to label an NQ/HQ row; null for no label.</param>
+    /// <param name="holder">The world holding the reach lowest (since 1.11.0.0), shown after the quality; ignored for an in-game price, which names its own world; null or blank for none.</param>
     /// <returns>The text.</returns>
-    public static string CurrentText(long? price, bool inGame, string? world, Quality? quality = null)
+    public static string CurrentText(long? price, bool inGame, string? world, Quality? quality = null, string? holder = null)
     {
         if (price is null)
         {
@@ -175,6 +181,10 @@ public static class UiText
         if (inGame)
         {
             notes.Add("in game, " + world);
+        }
+        else if (!string.IsNullOrWhiteSpace(holder))
+        {
+            notes.Add(holder.Trim());
         }
 
         return notes.Count == 0 ? GilText(price) : GilText(price) + " (" + string.Join(", ", notes) + ")";
@@ -211,12 +221,6 @@ public static class UiText
     public static string SummaryLine(CheckPlan plan)
         => SummaryLine(plan.ToFetch.Sum(f => f.ItemIds.Count), plan.RequestCount, plan.Fresh.Count);
 
-    /// <summary>The progress line, "request n of m".</summary>
-    /// <param name="progress">The progress.</param>
-    /// <returns>The text.</returns>
-    public static string ProgressLine(FetchProgress progress)
-        => "request " + Num(progress.CompletedRequests) + " of " + Num(progress.TotalRequests);
-
     /// <summary>Why a fetch failed, in words.</summary>
     /// <param name="kind">The failure kind.</param>
     /// <param name="httpStatus">The HTTP status for a refusal, if known.</param>
@@ -234,6 +238,14 @@ public static class UiText
         _ => string.Empty,
     };
 
+    /// <summary>The result line of a cancelled check, for example "Cancelled. Checked 12 of 40 items; what was already fetched was kept.".</summary>
+    /// <param name="done">Items checked before the cancel.</param>
+    /// <param name="total">Items asked for.</param>
+    /// <returns>The text.</returns>
+    // 2026-12-15 (1.11.0.0): was "Cancelled. Checked 12 of 40." Each chunk is written as it arrives (CheckInService), so what was fetched is kept.
+    public static string CancelledLine(int done, int total)
+        => "Cancelled. Checked " + Num(done) + " of " + Num(total) + " items; what was already fetched was kept.";
+
     /// <summary>The check-in result line, for example "Checked 38 of 40. 2 failed (Market data busy, try again in a minute).".</summary>
     /// <param name="result">What the fetch returned.</param>
     /// <param name="totalItems">How many items were asked for.</param>
@@ -244,7 +256,7 @@ public static class UiText
         if (result.Failure == FetchFailureKind.Cancelled)
         {
             var done = result.Snapshots.Select(s => (s.Key.Scope, s.Key.ItemId)).Distinct().Count();
-            return "Cancelled. Checked " + Num(done) + " of " + Num(totalItems) + ".";
+            return CancelledLine(done, totalItems);
         }
 
         var failed = result.FailedItemIds.Count;
@@ -261,10 +273,12 @@ public static class UiText
     // ---- v0.3 (design-v0.3 D2, D6, D7, D8) ----
 
     /// <summary>Shown when the market data service stayed busy and the rest of a check was not sent.</summary>
-    public const string BusyStopText = "The market data service is busy, so the check stopped early. Listings and past sales were not sent. Press Check again in 15 minutes to include them.";
+    // 2026-12-15 (1.11.0.0): was "... stopped early. Listings and past sales were not sent. Press Check again ..." (past sales leave the check).
+    public const string BusyStopText = "The market data service is busy, so the check stopped early. Some listings were not sent. Press Check again in 15 minutes to include them.";
 
     /// <summary>Shown while a cross-world entry waits for the list of data centers.</summary>
-    public const string OtherWorldsLaterText = "Other worlds can be included when you check again in 15 minutes.";
+    // 2026-12-15 (1.11.0.0): was "Other worlds can be included when you check again in 15 minutes." (the first check now re-plans once the list arrives).
+    public const string OtherWorldsLaterText = "Other worlds are added during the check, as long as the total stays within your limit.";
 
     /// <summary>Shown when no world the player can reach matched a market data service data center.</summary>
     public const string UnmatchedWorldsText = "Couldn't match your worlds to the market data service's data centers.";
@@ -337,26 +351,7 @@ public static class UiText
     /// <returns>The text.</returns>
     public static string BackfillSummaryLine(int items, int requests, int priceRequests, int listingRequests, int pastSalesRequests, int checkedInLastHour, int dataCenterListRequests = 0)
     {
-        var parts = new List<string>();
-        if (priceRequests > 0)
-        {
-            parts.Add(Counted(priceRequests, "price", "prices"));
-        }
-
-        if (dataCenterListRequests > 0)
-        {
-            parts.Add(Counted(dataCenterListRequests, "data-center list", "data-center lists"));
-        }
-
-        if (listingRequests > 0)
-        {
-            parts.Add(Counted(listingRequests, "listing", "listings"));
-        }
-
-        if (pastSalesRequests > 0)
-        {
-            parts.Add(Counted(pastSalesRequests, "past sale", "past sales"));
-        }
+        var parts = BreakdownParts(priceRequests, dataCenterListRequests, listingRequests, pastSalesRequests);
 
         // Review R11 (2026-12-11): the "N checked in the last 15 minutes." sentence is left out when N is 0 (before: always
         // written, "0 checked in the last 15 minutes."), and the data-center list is a part of its own, so the parts add up.
@@ -365,13 +360,40 @@ public static class UiText
         return checkedInLastHour > 0 ? line + " " + Num(checkedInLastHour) + " checked in the last 15 minutes." : line;
     }
 
+    // The parts of a request breakdown, in the order prices, data-center list, listings, past sales; zero parts are left out.
+    private static List<string> BreakdownParts(int prices, int dataCenterLists, int listings, int pastSales)
+    {
+        var parts = new List<string>();
+        if (prices > 0)
+        {
+            parts.Add(Counted(prices, "price", "prices"));
+        }
+
+        if (dataCenterLists > 0)
+        {
+            parts.Add(Counted(dataCenterLists, "data-center list", "data-center lists"));
+        }
+
+        if (listings > 0)
+        {
+            parts.Add(Counted(listings, "listing", "listings"));
+        }
+
+        if (pastSales > 0)
+        {
+            parts.Add(Counted(pastSales, "past sale", "past sales"));
+        }
+
+        return parts;
+    }
+
     /// <summary>The over-ceiling confirmation sentence.</summary>
     /// <param name="requests">Planned requests.</param>
     /// <param name="ceiling">The limit.</param>
     /// <returns>The text.</returns>
     public static string OverCeilingText(int requests, int ceiling)
         => "This check needs " + Counted(requests, "request", "requests") + " to the market data service, more than your limit of "
-           + Num(ceiling) + ". Send them anyway?";
+           + Num(ceiling) + ". It will send no more than " + Num(requests) + ". Send them anyway?";
 
     /// <summary>The label of the button that sends an over-ceiling check, for example "Send 348 requests".</summary>
     /// <param name="requests">Planned requests.</param>
@@ -429,11 +451,23 @@ public static class UiText
     /// <param name="pastSalesFailed">Items whose past sales failed.</param>
     /// <param name="failure">The failure kind to name, or null to name none.</param>
     /// <param name="checkedInLastHour">Items skipped as fresh.</param>
+    /// <param name="priceRequests">Price requests sent, for the breakdown.</param>
+    /// <param name="dataCenterListRequests">Data-center list requests sent, for the breakdown.</param>
+    /// <param name="listingRequests">Listings requests sent, for the breakdown.</param>
+    /// <param name="historyRequests">Past-sales requests sent, for the breakdown (left out when 0).</param>
     /// <returns>The text.</returns>
     public static string BackfillResultLine(int items, int requestsSent, int largerRetries, int pastSalesItems,
-        int pastSalesFailed, FetchFailureKind? failure, int checkedInLastHour)
+        int pastSalesFailed, FetchFailureKind? failure, int checkedInLastHour,
+        int priceRequests = 0, int dataCenterListRequests = 0, int listingRequests = 0, int historyRequests = 0)
     {
         var text = "Checked " + Counted(items, "item", "items") + ": " + Num(requestsSent) + (requestsSent == 1 ? " request sent" : " requests sent");
+        // 2026-12-15 (1.11.0.0): the same breakdown the idle summary line has; the past-sales part only when some were sent.
+        var breakdown = BreakdownParts(priceRequests, dataCenterListRequests, listingRequests, historyRequests);
+        if (breakdown.Count > 0)
+        {
+            text += " (" + string.Join(", ", breakdown) + ")";
+        }
+
         if (largerRetries > 0)
         {
             text += ", " + Counted(largerRetries, "larger retry", "larger retries");
@@ -511,7 +545,7 @@ public static class UiText
     public static string PastSalesTruncatedNote(string dataCenter, int days)
         => "Past sales on " + dataCenter + " cover only the last " + (days == 1 ? "day" : Num(days) + " days") + " (the plugin's past-sales limit)";
 
-    /// <summary>The coverage column text: "90 days", or "since 2026-10-02" when less than the window is covered.</summary>
+    /// <summary>The coverage column text: "30 days" (the window the plugin fetches), or "since 2026-10-02" when less than the window is covered.</summary>
     /// <param name="days">Days in the window.</param>
     /// <param name="coveredFrom">First covered day when less than the window, or null.</param>
     /// <returns>The text.</returns>
@@ -519,6 +553,123 @@ public static class UiText
         => coveredFrom is { } from
             ? "since " + from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             : Counted(days, "day", "days");
+
+    /// <summary>
+    /// The main window's muted line while the background past-sales run is going (2026-12-15, 1.11.0.0), for example
+    /// "Past sales: item 3 of 10, data center 2 of 4.". It never says "request" or "check": past sales are not part of a check.
+    /// </summary>
+    /// <param name="progress">Where the run is.</param>
+    /// <returns>The text.</returns>
+    public static string PastSalesProgressLine(PastSalesProgress progress) => progress.Phase switch
+    {
+        PastSalesPhase.Fetching when progress.ItemCount > 0 && progress.DataCenterCount > 0 =>
+            "Past sales: item " + Num(progress.ItemIndex) + " of " + Num(progress.ItemCount)
+            + ", data center " + Num(progress.DataCenterIndex) + " of " + Num(progress.DataCenterCount) + ".",
+        PastSalesPhase.Pausing when progress.ItemCount > 0 =>
+            "Past sales: waiting before item " + Num(progress.ItemIndex) + " of " + Num(progress.ItemCount) + ".",
+        PastSalesPhase.Done => "Past sales: finishing up.",
+        _ => "Past sales: getting ready.",
+    };
+
+    /// <summary>
+    /// The short result the main window shows after a background past-sales run, until the next check starts; empty when there is
+    /// nothing to say (nothing was due, the run made way for a check, or it was a one-item run).
+    /// </summary>
+    /// <param name="result">What the run did.</param>
+    /// <returns>The text, or empty.</returns>
+    public static string PastSalesDoneLine(PastSalesResult result)
+    {
+        if (result.Mode != PastSalesMode.Background)
+        {
+            return string.Empty;
+        }
+
+        switch (result.Outcome)
+        {
+            case PastSalesOutcome.StoppedBusy:
+                return "Past sales paused: the market data service is busy. They carry on after the next check.";
+            case PastSalesOutcome.Cancelled when !result.Paused:
+                return "Past sales stopped. They carry on after the next check.";
+            case PastSalesOutcome.Completed:
+                var failed = result.Failures.Count;
+                if (result.ItemsWritten.Count > 0)
+                {
+                    var saved = "Past sales saved for " + Counted(result.ItemsWritten.Count, "item", "items") + ".";
+                    return failed == 0
+                        ? saved
+                        : saved + " " + Counted(failed, "data center", "data centers") + " failed and will be tried again later.";
+                }
+
+                return failed == 0
+                    ? string.Empty
+                    : "Past sales: " + Counted(failed, "data center", "data centers") + " failed (" + ShortFailureReason(result.Failures[0].Kind)
+                      + "). " + (failed == 1 ? "It" : "They") + " will be tried again later.";
+            default:
+                return string.Empty;
+        }
+    }
+
+    /// <summary>The history window's line while its one-item past-sales fetch is going, for example "Fetching past sales: data center 2 of 4.".</summary>
+    /// <param name="progress">Where the run is.</param>
+    /// <returns>The text.</returns>
+    public static string PastSalesOneItemProgressLine(PastSalesProgress progress) =>
+        progress.Phase == PastSalesPhase.Fetching && progress.DataCenterCount > 0
+            ? "Fetching past sales: data center " + Num(progress.DataCenterIndex) + " of " + Num(progress.DataCenterCount) + "."
+            : "Fetching past sales: getting ready.";
+
+    /// <summary>The history window's line when its one-item past-sales fetch ended.</summary>
+    /// <param name="result">What the run did.</param>
+    /// <param name="today">The current UTC day, for the "cover only the last N days" note; null uses today.</param>
+    /// <returns>The text.</returns>
+    public static string PastSalesOneItemResultLine(PastSalesResult result, DateOnly? today = null)
+    {
+        switch (result.Outcome)
+        {
+            case PastSalesOutcome.StoppedBusy:
+                return "The market data service is busy, try later.";
+            case PastSalesOutcome.DataCenterListFailed:
+                return "Could not get the data-center list.";
+            case PastSalesOutcome.Cancelled:
+                return result.Paused ? "Stopped to make way for a check. Press Fetch past sales again afterwards." : "Cancelled.";
+            case PastSalesOutcome.ReachUnknown:
+                return "There are no worlds in your reach to ask yet.";
+            case PastSalesOutcome.AlreadyRunning:
+                return "Past sales are already being fetched.";
+            case PastSalesOutcome.Unavailable:
+            case PastSalesOutcome.Disabled:
+                return "Past sales cannot be saved right now.";
+        }
+
+        var day = today ?? DateOnly.FromDateTime(DateTime.UtcNow);
+        var asked = result.PairsAttempted.Count;
+        var failed = result.Failures.Count;
+        string text;
+        if (failed == 0)
+        {
+            text = "Past sales saved.";
+        }
+        else if (failed >= asked)
+        {
+            text = "Past sales could not be fetched. " + PastSalesFailedTooltip(result.Failures[0].Kind);
+        }
+        else
+        {
+            text = "Past sales saved for " + Num(asked - failed) + " of " + Counted(asked, "data center", "data centers") + ". "
+                + PastSalesFailedTooltip(result.Failures[0].Kind);
+        }
+
+        foreach (var (pair, from) in result.Truncations)
+        {
+            text += " " + PastSalesTruncatedNote(pair.Scope.Name, Math.Max(1, day.DayNumber - from.DayNumber + 1)) + ".";
+        }
+
+        if (result.WriteProblems.Count > 0)
+        {
+            text += " " + Counted(result.WriteProblems.Count, "write", "writes") + " could not be saved (see the log).";
+        }
+
+        return text;
+    }
 
     /// <summary>The note for watch entries left out of a check because their scope has no name, for example "2 entries skipped: scope name missing.".</summary>
     /// <param name="entries">Entries skipped.</param>

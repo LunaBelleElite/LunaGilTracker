@@ -55,25 +55,25 @@ public static class SaleRules
     }
 
     /// <summary>
-    /// The snapshot the rules judge: <see cref="Standing"/>, except that when judging by data center the newest snapshot's
-    /// data-center figure is used whenever it has one, sold out on the world or not.
+    /// The snapshot the rules judge: <see cref="Standing"/>, except that for a world scope (since 1.11.0.0, which removed the
+    /// "Judge by" setting) the newest snapshot is used whenever it has a reach or region figure, sold out on the world or not.
     /// </summary>
     /// <param name="series">Snapshots of one scope, item and quality.</param>
     /// <param name="scope">The series' scope.</param>
-    /// <param name="settings">The global settings.</param>
     /// <returns>The snapshot, or null when there is none.</returns>
-    internal static PriceSnapshot? Judged(IEnumerable<PriceSnapshot> series, MarketScope scope, RuleSettings settings)
+    internal static PriceSnapshot? Judged(IEnumerable<PriceSnapshot> series, MarketScope scope)
     {
         var all = series.Where(s => s.Source != SnapshotSource.UniversalisListings).ToArray();
         var newest = all.OrderByDescending(s => s.CapturedAt).FirstOrDefault();
-        return JudgesDataCenter(scope, settings) && newest?.MinListingDataCenter is not null ? newest : Standing(all);
+        return JudgesReach(scope) && (newest?.MinListingReach ?? newest?.MinListingRegion) is not null ? newest : Standing(all);
     }
 
     private static bool HasNoFigure(PriceSnapshot s) =>
-        s.MinListing is null && s.MinListingDataCenter is null && s.MinListingRegion is null && s.AverageSale is null && s.SalesPerDay is null;
+        s.MinListing is null && s.MinListingDataCenter is null && s.MinListingRegion is null && s.MinListingReach is null
+        && s.AverageSale is null && s.SalesPerDay is null;
 
-    private static bool JudgesDataCenter(MarketScope scope, RuleSettings settings) =>
-        settings.JudgeBy == Settings.JudgeBy.DataCenter && scope.Kind == ScopeKind.World;
+    // A world entry is judged by the reach lowest; a data-center or region entry by its own scope's figure.
+    private static bool JudgesReach(MarketScope scope) => scope.Kind == ScopeKind.World;
 
     private static SaleFlag EvaluateOne(
         WatchEntry entry, Quality quality, IReadOnlyList<PriceSnapshot> all,
@@ -90,9 +90,9 @@ public static class SaleRules
         // Review R12 (2026-12-11): a UniversalisListings snapshot is the lowest listing of one world for the cross-world table
         // (CrossWorldQuery reads it separately). It carries no data-center figure and a different data time, and it is written
         // after the aggregated one in the same check, so taking it as "the newest" silently replaced the price being judged
-        // (Judge by = DataCenter fell back to the world price) and the flag's data time. It never judges anything.
+        // (a wider figure fell back to the world price) and the flag's data time. It never judges anything.
         var snaps = all.Where(s => s.Key == key && s.Source != SnapshotSource.UniversalisListings).ToArray();
-        var newest = Judged(snaps, entry.Scope, settings);
+        var newest = Judged(snaps, entry.Scope);
         // OI-160 (2026-12-12): a quality that has never had any figure, only empty looks (see AggregatedParser), is judged as
         // if nothing were stored, so an NQ-only item's NQ/HQ row reads as it did before empty looks existed.
         if (newest is null || snaps.All(HasNoFigure))
@@ -100,14 +100,14 @@ public static class SaleRules
             return new SaleFlag(key, Array.Empty<FlagReason>(), null, entry.TargetPrice, null, null, 0, null, null, Array.Empty<FlagNote>());
         }
 
-        var dataTime = newest.DataTime ?? newest.CapturedAt;
+        // Review fix 2026-12-15: when the figure judged is the reach (or older region) lowest, its age is that of the world holding it,
+        // not the home world's own upload; a snapshot that does not know it behaves as before.
+        var dataTime = ReachLowest.StoredDataTime(newest, entry.Scope) ?? newest.DataTime ?? newest.CapturedAt;
         var age = now - dataTime;
-        // Judge-by (design sections 4 and 5): a data-center figure is only carried by Universalis snapshots, so a
-        // snapshot without one is judged on its own-scope figure rather than dropped.
-        var judgeDc = JudgesDataCenter(entry.Scope, settings);
-        var current = judgeDc
-            ? newest.MinListingDataCenter ?? newest.MinListing
-            : newest.MinListing;
+        // 1.11.0.0: a world entry is judged by the reach lowest, then the region figure of an older snapshot, then its own price;
+        // any other scope reads its own price (see ReachLowest.Stored).
+        var judgeReach = JudgesReach(entry.Scope);
+        var current = ReachLowest.Stored(newest, entry.Scope)?.Price;
         var reasons = new List<FlagReason>();
         var notes = new List<FlagNote>();
         long? typical = null;
@@ -125,7 +125,7 @@ public static class SaleRules
             {
                 var today = DateOnly.FromDateTime(newest.CapturedAt.UtcDateTime);
                 var first = today.AddDays(-windowDays);
-                var values = DaySeries.Build(snaps, rollups, quality, judgeDc)
+                var values = DaySeries.Build(snaps, rollups, quality, judgeReach)
                     .Where(d => d.Day >= first && d.Day < today)
                     .ToArray();
                 daysUsed = values.Length;

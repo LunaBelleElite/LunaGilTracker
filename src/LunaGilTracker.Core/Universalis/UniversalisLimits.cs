@@ -36,6 +36,14 @@ public static class UniversalisLimits
     /// </summary>
     public static TimeSpan MinRequestGap => Current.MinRequestGap;
 
+    /// <summary>
+    /// The wait before every past-sales (history) request after the client's first request: 2 seconds, deliberately far above
+    /// <see cref="MinRequestGap"/> (162 ms) so the many per-world history requests stay a small fraction of the service's
+    /// limit (0.5 requests a second against the assumed 25, about 2 percent, well inside the "quarter of the limit" policy). Never below
+    /// <see cref="MinRequestGap"/>; the client raises a shorter value to it.
+    /// </summary>
+    public static readonly TimeSpan HistoryRequestGap = TimeSpan.FromSeconds(2);
+
     /// <summary>The largest value the "ask before a check sends more than this many requests" setting may hold: half the burst (25).</summary>
     public const int MaxConfirmThreshold = AssumedBurst / 2;
 

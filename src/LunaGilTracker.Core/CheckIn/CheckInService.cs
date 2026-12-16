@@ -3,9 +3,9 @@ using LunaGilTracker.Core.Backfill;
 using LunaGilTracker.Core.Cache;
 using LunaGilTracker.Core.History;
 using LunaGilTracker.Core.Models;
+using LunaGilTracker.Core.Rules;
 using LunaGilTracker.Core.Scope;
 using LunaGilTracker.Core.Universalis;
-using LunaGilTracker.Core.WatchList;
 
 namespace LunaGilTracker.Core.CheckIn;
 
@@ -65,7 +65,12 @@ public sealed record CheckInSummary(
     /// <summary>The (data center, item) pairs whose listings request was sent and answered with an entry for the item.</summary>
     public IReadOnlyList<(string DataCenter, uint ItemId)> ListingsSeen { get; init; } = Array.Empty<(string DataCenter, uint ItemId)>();
 
-    /// <summary>Past-sales requests sent, larger retries included (a 429 or 5xx retry is not counted again).</summary>
+    /// <summary>
+    /// Always 0 since 1.11.0.0 (2026-12-15): past sales left the check, and <see cref="PastSalesRunner"/> fetches them in the background
+    /// (its <see cref="PastSalesResult"/> carries the same figures). This and the other past-sales members below are kept, always empty,
+    /// so a caller written for the old summary still compiles.
+    /// Past-sales requests sent, larger retries included (a 429 or 5xx retry is not counted again).
+    /// </summary>
     public int HistoryRequestsSent { get; init; }
 
     /// <summary>How many of <see cref="HistoryRequestsSent"/> were larger retries.</summary>
@@ -235,8 +240,14 @@ public sealed class CheckInService
     public CheckPlan Plan(IReadOnlyList<WatchEntry> entries)
     {
         var now = _clock.UtcNow;
-        return CacheEvaluator.Plan(entries, _asks.Stored(_index.Newest, now), now, _asks.Times(now));
+        return CacheEvaluator.Plan(WithoutRegionScopes(entries), _asks.Stored(_index.Newest, now), now, _asks.Times(now));
     }
+
+    // OI-202 (fixed 2026-12-15, 1.11.0.0): the service answers HTTP 400 to a request named after a region, so a Region-scope entry (only an old
+    // watchlist.json can still hold one) is never planned or sent: no price, listings or past-sales request is made for it. Its item is priced
+    // through any world entry of the same item (the reach lowest); a Region entry alone keeps the last price it has stored.
+    private static IReadOnlyList<WatchEntry> WithoutRegionScopes(IReadOnlyList<WatchEntry> entries) =>
+        entries.Any(e => e.Scope.Kind == ScopeKind.Region) ? entries.Where(e => e.Scope.Kind != ScopeKind.Region).ToList() : entries;
 
     /// <summary>Runs a check-in with no confirmation. A cancel is reported in the summary, not thrown.</summary>
     /// <param name="entries">The watch entries.</param>
@@ -303,11 +314,11 @@ public sealed class CheckInService
             return Summarize(ctx, run) with { NotSentOverCeiling = true };
         }
 
+        var work = ctx;
         try
         {
             ct.ThrowIfCancellationRequested();
             var crossOk = await DataCenterPhaseAsync(full, run, ct).ConfigureAwait(false);
-            var work = ctx;
             if (crossOk && full.ReachUnknown && _knownList is not null)
             {
                 // Review R9: the list arrived in this check, so plan again with the real reach. The price plan is kept as is
@@ -332,17 +343,16 @@ public sealed class CheckInService
                 await ListingsPhaseAsync(work.Plan.Backfill, run, worldRead, ct).ConfigureAwait(false);
             }
 
-            if (!run.Busy)
-            {
-                // Sweep F2 (2026-12-12): never more requests than the ceiling, or the confirmed total when that is larger.
-                var budget = Math.Max(work.Settings.RequestCeiling, confirmation.ConfirmedRequests ?? 0);
-                await HistoryPhaseAsync(work, crossOk, run, budget, worldRead, ct).ConfigureAwait(false);
-            }
+            // 1.11.0.0: no past-sales phase. PastSalesRunner fetches them after the check, slowly, in the background.
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             run.Cancelled = true;
         }
+
+        // 1.11.0.0: after the listings phase, however it ended (done, cancelled, busy or failed), work out each aggregated snapshot's reach
+        // lowest from what is stored. Local store work only: it sends nothing and is not cancelled.
+        StoreReachLowest(work, run);
 
         return Summarize(ctx, run);
     }
@@ -365,7 +375,10 @@ public sealed class CheckInService
 
         run.ListFailure = result.Failure ?? FetchFailureKind.NoData;
         run.Busy |= result.Failure == FetchFailureKind.Busy;
-        return false;
+        // 1.11.0.0 (2026-12-15, OI-210): a list refresh that failed does not take the listings away when an earlier list is held. Data-center
+        // membership rarely changes, so the held list (the one the reach was planned from) is far better than none; the failure is still
+        // reported. A Busy answer still stops the listings through run.Busy. With no list ever held there is nothing to go on.
+        return _knownList is { Count: > 0 };
     }
 
     private async Task AggregatedPhaseAsync(CheckPlan plan, RunState run, WorldRead world, CancellationToken ct)
@@ -401,7 +414,7 @@ public sealed class CheckInService
                     run.NoMarketData.UnionWith(chunk.FailedItemIds);
                 }
 
-                run.Written += WriteChunk(chunk, run.Problems);
+                run.Written += WriteChunk(chunk, run.Problems, run.AggregatedWritten);
                 return Task.CompletedTask;
             }
 
@@ -513,6 +526,7 @@ public sealed class CheckInService
                     }
                 }
 
+                RememberListings(reply, run);
                 WriteChunk(reply, run.Problems);
                 return Task.CompletedTask;
             }
@@ -542,6 +556,118 @@ public sealed class CheckInService
             if (run.Busy)
             {
                 return;
+            }
+        }
+    }
+
+    // The listings of a reply, kept so the reach lowest can use them without reading the store again.
+    private static void RememberListings(FetchResult reply, RunState run)
+    {
+        foreach (var s in reply.Snapshots)
+        {
+            if (s.Source == SnapshotSource.UniversalisListings && s.Key.Scope.Kind == ScopeKind.World)
+            {
+                run.ListingsFetched[(s.Key.Scope.Name.Trim().ToUpperInvariant(), s.Key.ItemId, s.Key.Quality)] = s;
+            }
+        }
+    }
+
+    // 1.11.0.0: the reach lowest of every aggregated world snapshot this run stored, written back over that same line (so a check
+    // still stores one aggregated line per item and quality). Each reach world contributes its listings from this run when its data
+    // center answered for the item, else its newest stored listings when those were captured within the 15-minute wait (CacheEvaluator.CacheWindow;
+    // an older look never enters the figure: review fix 2026-12-15); the snapshot's own region figure is the
+    // floor (see ReachLowest). With no reach known yet, or every listings request failed, that leaves the region figure as the
+    // stored reach lowest, so the figure is never missing when the region figure exists. A data-center or region scope is left as it is.
+    private void StoreReachLowest(PlanContext ctx, RunState run)
+    {
+        if (_backfill is null || run.AggregatedWritten.Count == 0)
+        {
+            return;
+        }
+
+        var now = _clock.UtcNow;
+        var reach = ctx.ReachWorlds;
+        var inReach = reach.SelectMany(dc => dc.Worlds).Select(w => w.Name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var answered = run.ListingsSeen.Select(s => (s.DataCenter.Trim().ToUpperInvariant(), s.ItemId)).ToHashSet();
+        var perItem = run.AggregatedWritten
+            .Where(s => s.Source == SnapshotSource.UniversalisAggregated && s.Key.Scope.Kind == ScopeKind.World)
+            .GroupBy(s => (s.Key.Scope, s.Key.ItemId));
+        foreach (var group in perItem)
+        {
+            var (scope, itemId) = group.Key;
+            try
+            {
+                var stored = new Dictionary<string, IReadOnlyList<PriceSnapshot>>(StringComparer.OrdinalIgnoreCase);
+                var removals = new List<HistoryLine>();
+                var additions = new List<HistoryLine>();
+                foreach (var snap in group)
+                {
+                    var listings = new List<ReachListing>();
+                    foreach (var dc in reach)
+                    {
+                        var fresh = answered.Contains((dc.Name.Trim().ToUpperInvariant(), itemId));
+                        foreach (var world in dc.Worlds)
+                        {
+                            var name = world.Name.Trim();
+                            PriceSnapshot? newest;
+                            if (fresh)
+                            {
+                                run.ListingsFetched.TryGetValue((name.ToUpperInvariant(), itemId, snap.Key.Quality), out newest);
+                            }
+                            else
+                            {
+                                if (!stored.TryGetValue(name, out var lines))
+                                {
+                                    stored[name] = lines = _backfill.Store.ReadItem(new MarketScope(ScopeKind.World, name), itemId)
+                                        .OfType<SnapLine>().Select(l => l.Snapshot)
+                                        .Where(s => s.Source == SnapshotSource.UniversalisListings).ToArray();
+                                }
+
+                                // Review fix 2026-12-15: a stored look counts only when it is itself within the 15-minute wait; an older one
+                                // (a week-old listing after a cancel, a Busy or a failed request) never reaches the figure that is stamped with today's time.
+                                newest = lines
+                                    .Where(s => s.Key.Quality == snap.Key.Quality && now - s.CapturedAt < CacheEvaluator.CacheWindow)
+                                    .OrderByDescending(s => s.CapturedAt).FirstOrDefault();
+                            }
+
+                            listings.Add(new ReachListing(world.Id, newest));
+                        }
+                    }
+
+                    // OI-201: the snapshot's own world is a candidate, held by that world's id when it is a reach world.
+                    var ownId = reach.SelectMany(dc => dc.Worlds)
+                        .FirstOrDefault(w => string.Equals(w.Name.Trim(), scope.Name.Trim(), StringComparison.OrdinalIgnoreCase))?.Id;
+                    var figure = ReachLowest.ComputeTimed(snap, listings, reach.Count == 0 || inReach.Contains(scope.Name.Trim()), null, ownId);
+                    if (figure is { } f
+                        && (snap.MinListingReach != f.Price || snap.MinListingReachWorldId != f.WorldId || snap.MinListingReachDataTime != f.DataTime))
+                    {
+                        removals.Add(new SnapLine(snap));
+                        additions.Add(new SnapLine(snap with
+                        {
+                            MinListingReach = f.Price,
+                            MinListingReachWorldId = f.WorldId,
+                            MinListingReachDataTime = f.DataTime,
+                        }));
+                    }
+                }
+
+                if (additions.Count == 0)
+                {
+                    continue;
+                }
+
+                var settings = _settings();
+                var outcome = _guard is null
+                    ? _writer.Add(scope, itemId, additions, settings, removals: removals)
+                    : _writer.AddGuarded(_guard, scope, itemId, additions, settings, removals);
+                if (outcome != HistoryWriteOutcome.Written)
+                {
+                    run.Problems.Add(new WriteProblem(scope, itemId, outcome, null));
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                run.Problems.Add(new WriteProblem(scope, itemId, null, ex.Message));
             }
         }
     }
@@ -615,124 +741,163 @@ public sealed class CheckInService
         return looks;
     }
 
-    private async Task HistoryPhaseAsync(PlanContext ctx, bool crossOk, RunState run, int budget, WorldRead world, CancellationToken ct)
+    // 1.11.0.0 (2026-12-15): past sales are no longer part of a check; PastSalesRunner runs them in the background and calls this for
+    // every (item, data center) pair. It is the body the check's old history phase ran per pair (fetch with retry-larger, summarize,
+    // write every world file, record the pair after ALL of its writes succeeded), unchanged, now shared instead of copied. It marks
+    // nothing as asked: the 15-minute wait belongs to price checks, and a background look at sales must not hold one back.
+    internal async Task<PastSalesPairOutcome> FetchPastSalesPairAsync(
+        HistoryRequest request,
+        DateTimeOffset plannedAt,
+        BackfillSettings settings,
+        BackfillWriter writer,
+        BackfillState state,
+        bool stateWritable,
+        WorldSnapshot? worldSnapshot,
+        CancellationToken ct)
     {
-        var requests = ctx.Plan.Backfill.HistoryRequests;
-        if (requests.Count == 0 || _backfill is null || _backfillGuard is null)
+        var world = worldSnapshot is null ? LiveWorld() : FromSnapshot(worldSnapshot);
+        var rules = _settings();
+
+        // Review R10: the window keeps its planned start; what is sent is counted from now (plus an arrival margin).
+        var within = BackfillPlanner.EntriesWithinAt(request, plannedAt, _clock.UtcNow);
+        var result = await _client.GetHistoryAsync(
+            request.ItemId, request.Scope, request.EntriesToReturn, within, settings.MaxEntriesToReturn, ct)
+            .ConfigureAwait(false);
+
+        // The response is written whole or not at all: a cancel that arrived while it was running writes none of it.
+        if (ct.IsCancellationRequested)
         {
-            return;
+            return new PastSalesPairOutcome(request, state) { RequestsSent = result.RequestsSent, RetryLarger = result.RetryLargerSent, CancelledAfterResponse = true };
         }
 
-        var writer = new BackfillWriter(_writer, _backfill.Store, _backfillGuard);
-        var rules = _settings();
-        var items = requests.Select(r => r.ItemId).Distinct().ToList();
-        var scopesPerItem = requests.GroupBy(r => r.ItemId).ToDictionary(g => g.Key, g => g.Count());
-        var seenPerItem = new Dictionary<uint, int>();
-        var state = ctx.State;
-        for (var i = 0; i < requests.Count; i++)
+        if (result.Fetch is null || result.Failure is not null)
         {
-            var request = requests[i];
-            var position = seenPerItem[request.ItemId] = seenPerItem.GetValueOrDefault(request.ItemId) + 1;
-            var cross = ctx.IsCrossWorld(request);
-            if (run.NoMarketData.Contains(request.ItemId) || (cross && !crossOk))
+            return new PastSalesPairOutcome(request, state)
             {
-                run.Done++;
-                continue;
+                RequestsSent = result.RequestsSent,
+                RetryLarger = result.RetryLargerSent,
+                Failure = result.Failure ?? FetchFailureKind.NoData,
+            };
+        }
+
+        var options = new SummarizerOptions(
+            _clock.UtcNow,
+            plannedAt - TimeSpan.FromSeconds(request.EntriesWithin),
+            world.World?.HomeWorldName,
+            rules.FullResolutionDays,
+            OnlyWorldsFor(request));
+        var summary = DaySummarizer.Summarize(result.Fetch, options);
+        var problems = new List<WriteProblem>();
+        var written = writer.Write(summary, rules);
+        foreach (var problem in written.Problems)
+        {
+            problems.Add(new WriteProblem(
+                new MarketScope(ScopeKind.World, problem.World), request.ItemId, problem.Outcome, problem.Outcome is null ? problem.Detail : null));
+        }
+
+        // Review N1: a truncated incremental fetch keeps the pair's old record, so the days between that record and
+        // what this response covered are asked again next time. Review R4: a newer-format state is never written.
+        // OI-37: "cut short" is the summarizer's verdict against the planned start, not the client's against the sent one.
+        var keepOldRecord = summary.CutShort && request.Incremental;
+        if (written.AllWritten && _backfill?.StateStore is { } store && stateWritable && !keepOldRecord)
+        {
+            state = state.With(new BackfillPairRecord(request.Scope.Name, request.ItemId, _clock.UtcNow, summary.CoveredFrom));
+            // OI-157: a full download says how far back each world it covers now reaches; an incremental one
+            // adds to what is already covered, so the earlier day stands.
+            foreach (var name in request.Incremental ? Enumerable.Empty<string>() : WorldsCovered(request.Scope, world))
+            {
+                state = state.WithCoverage(new WorldCoverage(name, request.ItemId, summary.CoveredFrom));
             }
 
-            // Sweep F2: what this pair may send is what the budget has left once every later planned request keeps its one. A
-            // pair with nothing left is not sent at all (only reachable when a client reports more than the plan expected).
-            var sentSoFar = (long)run.Sent + run.ListSent + run.ListingSent + run.HistorySent;
-            var allowed = budget - sentSoFar - (requests.Count - 1 - i);
-            if (allowed < 1)
+            if (BackfillStateCodec.Save(store, state))
             {
-                run.Done++;
-                continue;
-            }
-
-            ct.ThrowIfCancellationRequested();
-
-            run.HistoryAttempted.Add(new HistoryPairKey(request.Scope, request.ItemId));
-            _asks.Mark(new[] { request.ItemId });
-
-            // Review R10: the window keeps its planned start; what is sent is counted from now (plus an arrival margin).
-            var within = BackfillPlanner.EntriesWithinAt(request, ctx.Now, _clock.UtcNow);
-            var result = _client is IBudgetedHistoryClient budgeted
-                ? await budgeted.GetHistoryAsync(
-                    request.ItemId, request.Scope, request.EntriesToReturn, within, ctx.Settings.MaxEntriesToReturn, (int)Math.Min(allowed, int.MaxValue), ct)
-                    .ConfigureAwait(false)
-                : await _client.GetHistoryAsync(
-                    request.ItemId, request.Scope, request.EntriesToReturn, within, ctx.Settings.MaxEntriesToReturn, ct)
-                    .ConfigureAwait(false);
-            run.HistorySent += result.RequestsSent;
-            run.RetryLarger += result.RetryLargerSent;
-
-            // The response is written whole or not at all: a cancel that arrived while it was running writes none of it.
-            ct.ThrowIfCancellationRequested();
-            var pair = new HistoryPairKey(request.Scope, request.ItemId);
-            if (result.Fetch is null || result.Failure is not null)
-            {
-                var kind = result.Failure ?? FetchFailureKind.NoData;
-                run.HistoryFailures.Add((pair, kind));
-                run.Busy |= kind == FetchFailureKind.Busy;
+                _record = state;
             }
             else
             {
-                var options = new SummarizerOptions(
-                    _clock.UtcNow,
-                    ctx.Now - TimeSpan.FromSeconds(request.EntriesWithin),
-                    world.World?.HomeWorldName,
-                    rules.FullResolutionDays,
-                    OnlyWorldsFor(request));
-                var summary = DaySummarizer.Summarize(result.Fetch, options);
-                if (summary.CutShort)
-                {
-                    run.Truncations.Add((pair, summary.CoveredFrom));
-                }
-
-                var written = writer.Write(summary, rules);
-                foreach (var problem in written.Problems)
-                {
-                    run.Problems.Add(new WriteProblem(
-                        new MarketScope(ScopeKind.World, problem.World), request.ItemId, problem.Outcome, problem.Outcome is null ? problem.Detail : null));
-                }
-
-                // Review N1: a truncated incremental fetch keeps the pair's old record, so the days between that record and
-                // what this response covered are asked again next time. Review R4: a newer-format state is never written.
-                // OI-37: "cut short" is the summarizer's verdict against the planned start, not the client's against the sent one.
-                var keepOldRecord = summary.CutShort && request.Incremental;
-                if (written.AllWritten)
-                {
-                    run.PairsWritten++;
-                    run.ItemsWithPastSales.Add(request.ItemId);
-                    if (_backfill.StateStore is { } store && ctx.StateWritable && !keepOldRecord)
-                    {
-                        state = state.With(new BackfillPairRecord(request.Scope.Name, request.ItemId, _clock.UtcNow, summary.CoveredFrom));
-                        // OI-157: a full download says how far back each world it covers now reaches; an incremental one
-                        // adds to what is already covered, so the earlier day stands.
-                        foreach (var name in request.Incremental ? Enumerable.Empty<string>() : WorldsCovered(request.Scope, world))
-                        {
-                            state = state.WithCoverage(new WorldCoverage(name, request.ItemId, summary.CoveredFrom));
-                        }
-
-                        if (BackfillStateCodec.Save(store, state))
-                        {
-                            _record = state;
-                        }
-                        else
-                        {
-                            run.Problems.Add(new WriteProblem(request.Scope, request.ItemId, null, "The past-sales record could not be saved."));
-                        }
-                    }
-                }
-            }
-
-            run.Advance(CheckPhase.PastSales, items.IndexOf(request.ItemId) + 1, items.Count, position, scopesPerItem[request.ItemId]);
-            if (run.Busy)
-            {
-                return;
+                problems.Add(new WriteProblem(request.Scope, request.ItemId, null, "The past-sales record could not be saved."));
             }
         }
+
+        return new PastSalesPairOutcome(request, state)
+        {
+            RequestsSent = result.RequestsSent,
+            RetryLarger = result.RetryLargerSent,
+            CutShortFrom = summary.CutShort ? summary.CoveredFrom : null,
+            AllWritten = written.AllWritten,
+            Problems = problems,
+        };
+    }
+
+    /// <summary>True when this service can write past sales (it was given backfill options and a file guard).</summary>
+    internal bool PastSalesAvailable => _backfill is not null && _backfillGuard is not null;
+
+    /// <summary>The backfill settings as they are now.</summary>
+    internal BackfillSettings PastSalesSettings() => _backfill!.Settings();
+
+    /// <summary>The clock the service was given.</summary>
+    internal IClock PastSalesClock => _clock;
+
+    /// <summary>A writer over the service's history store and guard.</summary>
+    internal BackfillWriter NewPastSalesWriter() => new(_writer, _backfill!.Store, _backfillGuard!);
+
+    /// <summary>The data centers of the travel reach for these settings and world data, from the last data-center list; empty when either is missing.</summary>
+    internal IReadOnlyList<string> PastSalesReach(BackfillSettings settings, WorldSnapshot? world, out IReadOnlyList<string> notes)
+    {
+        var read = world is null ? LiveWorld() : FromSnapshot(world);
+        var resolved = ResolveReach(settings, read);
+        notes = resolved.Notes;
+        return resolved.Names;
+    }
+
+    /// <summary>Loads the past-sales record as a check does: a corrupt document is set aside, a newer-format one counts as no record and is never written over.</summary>
+    internal (BackfillState State, bool Writable) LoadPastSalesState() => LoadState();
+
+    // The data centers (and their reach worlds) of the travel reach; empty until a data-center list has been seen and the world data is known.
+    private (IReadOnlyList<string> Names, List<ReachDataCenter> Worlds, List<string> Notes) ResolveReach(BackfillSettings settings, WorldRead world)
+    {
+        var names = new List<string>();
+        var reachWorlds = new List<ReachDataCenter>();
+        var notes = new List<string>();
+        if (_knownList is { } list && world.World is { } info)
+        {
+            var travel = TravelReachResolver.Resolve(settings.ReachKind, info.HomeWorldId ?? world.HomeWorldId(), info.Worlds);
+            notes.AddRange(travel.Notes);
+            if (travel.Worlds.Count > 0)
+            {
+                var map = DataCenterMap.Map(travel.Worlds, list);
+                notes.AddRange(map.Notes);
+                names.AddRange(map.DataCenters.Select(d => d.Name));
+                foreach (var dc in map.DataCenters)
+                {
+                    reachWorlds.Add(new ReachDataCenter(dc.Name, travel.Worlds.Where(w => dc.WorldIds.Contains(w.Id)).OrderBy(w => w.Id).ToList()));
+                }
+            }
+        }
+
+        return (names, reachWorlds, notes);
+    }
+
+    // As BackfillStateCodec.Load (a corrupt document is set aside), but remembering a newer format: that document counts as
+    // no record and is never written over (review R4).
+    private (BackfillState State, bool Writable) LoadState()
+    {
+        var state = BackfillState.Empty;
+        var writable = true;
+        if (_backfill?.StateStore is { } store)
+        {
+            var load = BackfillStateCodec.Decode(store.Read());
+            if (load.Status == BackfillStateStatus.Corrupt)
+            {
+                store.SetAside();
+            }
+
+            state = load.State;
+            _record = state;
+            writable = load.Status != BackfillStateStatus.NewerFormat;
+        }
+
+        return (state, writable);
     }
 
     // Cross-world off on a world entry keeps only that world (D4 step 8); a data-center scope (cross-world on, or a
@@ -749,6 +914,7 @@ public sealed class CheckInService
             entries = entries.Where(e => !string.IsNullOrWhiteSpace(e.Scope.Name)).ToList();
         }
 
+        entries = WithoutRegionScopes(entries);
         var check = keepCheck ?? Plan(entries);
         var now = _clock.UtcNow;
         if (_backfill is null)
@@ -761,66 +927,43 @@ public sealed class CheckInService
             var unlimited = new BackfillSettings { RequestCeiling = int.MaxValue };
             return new PlanContext(
                 new CheckInPlan(check, aggregatedOnly, RequestLimiter.Evaluate(aggregatedOnly, unlimited)) { ScopeNameMissing = missing },
-                BackfillState.Empty, unlimited, now, new HashSet<uint>(), new HashSet<string>(), false);
+                unlimited, now, Array.Empty<ReachDataCenter>());
         }
 
         var settings = _backfill.Settings();
         var freshKeys = check.Fresh.Select(f => (f.Scope, f.ItemId)).ToHashSet();
         var items = entries
-            .Select(e => new BackfillItem(e.ItemId, e.Scope, WatchListService.IsCrossWorld(e, settings.TrackAcrossWorlds), freshKeys.Contains((e.Scope, e.ItemId))))
+            // 1.11.0.0: the cross-world choices (per entry and global) are ignored. Listings are planned for every item across the whole
+            // reach (BackfillPlanner) and past sales are asked for the entry's own scope only, so no item is "cross-world" here.
+            .Select(e => new BackfillItem(e.ItemId, e.Scope, false, freshKeys.Contains((e.Scope, e.ItemId))))
             .ToList();
-        var crossItems = items.Where(i => i.CrossWorld && !i.IsFresh).Select(i => i.ItemId).ToHashSet();
+        var fetchedItems = items.Where(i => !i.IsFresh).Select(i => i.ItemId).ToHashSet();
 
-        var notes = new List<string>();
         IReadOnlyList<string> reach = Array.Empty<string>();
-        if (crossItems.Count > 0 && _knownList is { } list && world.World is { } info)
+        IReadOnlyList<ReachDataCenter> reachWorlds = Array.Empty<ReachDataCenter>();
+        IReadOnlyList<string> notes = Array.Empty<string>();
+        if (fetchedItems.Count > 0)
         {
-            var travel = TravelReachResolver.Resolve(settings.ReachKind, info.HomeWorldId ?? world.HomeWorldId(), info.Worlds);
-            notes.AddRange(travel.Notes);
-            if (travel.Worlds.Count > 0)
-            {
-                var map = DataCenterMap.Map(travel.Worlds, list);
-                notes.AddRange(map.Notes);
-                reach = map.DataCenters.Select(d => d.Name).ToList();
-            }
+            var resolved = ResolveReach(settings, world);
+            reach = resolved.Names;
+            reachWorlds = resolved.Worlds;
+            notes = resolved.Notes;
         }
 
-        // As BackfillStateCodec.Load (a corrupt document is set aside), but remembering a newer format: that document counts as
-        // no record and is never written over (review R4).
-        var state = BackfillState.Empty;
-        var stateWritable = true;
-        if (_backfill.StateStore is { } store)
-        {
-            var load = BackfillStateCodec.Decode(store.Read());
-            if (load.Status == BackfillStateStatus.Corrupt)
-            {
-                store.SetAside();
-            }
-
-            state = load.State;
-            _record = state;
-            stateWritable = load.Status != BackfillStateStatus.NewerFormat;
-        }
-
-        var lastFetched = new Dictionary<HistoryPairKey, DateTimeOffset>();
-        foreach (var record in state.Pairs)
-        {
-            foreach (var kind in new[] { ScopeKind.World, ScopeKind.DataCenter, ScopeKind.Region })
-            {
-                lastFetched[new HistoryPairKey(new MarketScope(kind, record.DataCenter), record.ItemId)] = record.LastFetchedAt;
-            }
-        }
+        // The past-sales record is read here so a corrupt document is set aside and CoveredSince sees the current one, as always.
+        LoadState();
 
         var backfill = BackfillPlanner.Plan(new BackfillPlanInput
         {
             Items = items,
             AggregatedRequests = check.RequestCount,
             ReachDataCenters = reach,
-            Settings = settings,
+            // 1.11.0.0 (2026-12-15): past sales are not part of a check any more (PastSalesRunner fetches them in the background), so
+            // the plan asks for none whatever "Fetch past sales" says; that setting only decides whether the runner starts by itself.
+            Settings = settings with { FetchPastSales = false },
             // A list that failed or was busy is not asked for again either until its wait is over.
             DataCenterListCached = ListFresh(now) || _asks.Waiting(AskBook.DataCenterListKey),
             Now = now,
-            LastFetchedAt = lastFetched,
             StoreSalesPerDay = null,
             HomeAggregatedVelocity = null,
         });
@@ -828,11 +971,11 @@ public sealed class CheckInService
         var full = new CheckInPlan(check, backfill, RequestLimiter.Evaluate(backfill, settings))
         {
             ReachDataCenters = reach,
-            ReachUnknown = crossItems.Count > 0 && _knownList is null,
+            ReachUnknown = fetchedItems.Count > 0 && _knownList is null,
             ReachNotes = notes,
             ScopeNameMissing = missing,
         };
-        return new PlanContext(full, state, settings, now, crossItems, reach.ToHashSet(StringComparer.OrdinalIgnoreCase), stateWritable);
+        return new PlanContext(full, settings, now, reachWorlds);
     }
 
     private bool ListFresh(DateTimeOffset now)
@@ -896,13 +1039,6 @@ public sealed class CheckInService
             ListingRequestsSent = run.ListingSent,
             ListingFailures = run.ListingFailures,
             ListingsSeen = run.ListingsSeen,
-            HistoryRequestsSent = run.HistorySent,
-            RetryLargerSent = run.RetryLarger,
-            HistoryPairsWritten = run.PairsWritten,
-            HistoryItemsWritten = run.ItemsWithPastSales.Except(run.HistoryFailures.Select(f => f.Pair.ItemId)).Count(),
-            HistoryPairsAttempted = run.HistoryAttempted,
-            HistoryFailures = run.HistoryFailures,
-            Truncations = run.Truncations,
             StoppedBusy = run.Busy,
             CrossWorldDeferred = run.CrossWorldDeferred,
             ReplannedWithReach = run.Replanned,
@@ -910,7 +1046,7 @@ public sealed class CheckInService
         };
     }
 
-    private int WriteChunk(FetchResult chunk, List<WriteProblem> problems)
+    private int WriteChunk(FetchResult chunk, List<WriteProblem> problems, List<PriceSnapshot>? writtenSnapshots = null)
     {
         var settings = _settings();
         var written = 0;
@@ -933,6 +1069,7 @@ public sealed class CheckInService
                 if (outcome == HistoryWriteOutcome.Written)
                 {
                     _index.AddRange(lines.Concat(lookLines));
+                    writtenSnapshots?.AddRange(group);
                     written++;
                 }
                 else
@@ -969,20 +1106,15 @@ public sealed class CheckInService
     /// <summary>Where one run reads its world data: the live source and delegate, or a snapshot taken beforehand.</summary>
     private sealed record WorldRead(IWorldInfo? World, Func<uint?> HomeWorldId);
 
+    /// <summary>One data center of the reach and the reach worlds it holds, by world id.</summary>
+    private sealed record ReachDataCenter(string Name, IReadOnlyList<WorldRecord> Worlds);
+
     /// <summary>A plan with what the run needs beside it.</summary>
     private sealed record PlanContext(
         CheckInPlan Plan,
-        BackfillState State,
         BackfillSettings Settings,
         DateTimeOffset Now,
-        HashSet<uint> CrossItems,
-        HashSet<string> Reach,
-        bool StateWritable)
-    {
-        // A past-sales request is cross-world when its item is tracked across worlds and it asks a reach data center.
-        public bool IsCrossWorld(HistoryRequest request) =>
-            CrossItems.Contains(request.ItemId) && request.Scope.Kind == ScopeKind.DataCenter && Reach.Contains(request.Scope.Name.Trim());
-    }
+        IReadOnlyList<ReachDataCenter> ReachWorlds);
 
     /// <summary>Everything a run counts, and the progress position over the whole plan.</summary>
     private sealed class RunState
@@ -1021,16 +1153,6 @@ public sealed class CheckInService
 
         public int ListingSent { get; set; }
 
-        public int HistorySent { get; set; }
-
-        public int RetryLarger { get; set; }
-
-        public int PairsWritten { get; set; }
-
-        public HashSet<uint> ItemsWithPastSales { get; } = new();
-
-        public List<HistoryPairKey> HistoryAttempted { get; } = new();
-
         public List<(MarketScope Scope, uint ItemId)> FailedItems { get; } = new();
 
         public HashSet<uint> NoMarketData { get; } = new();
@@ -1041,9 +1163,11 @@ public sealed class CheckInService
 
         public List<(string DataCenter, uint ItemId)> ListingsSeen { get; } = new();
 
-        public List<(HistoryPairKey Pair, FetchFailureKind Kind)> HistoryFailures { get; } = new();
+        /// <summary>The aggregated snapshots this run stored (by a write that completed).</summary>
+        public List<PriceSnapshot> AggregatedWritten { get; } = new();
 
-        public List<(HistoryPairKey Pair, DateOnly CoveredFrom)> Truncations { get; } = new();
+        /// <summary>The listings snapshots this run fetched, by upper-cased world name, item and quality.</summary>
+        public Dictionary<(string World, uint ItemId, Quality Quality), PriceSnapshot> ListingsFetched { get; } = new();
 
         public void Advance(CheckPhase phase, int item, int items, int dc, int dcs)
         {

@@ -8,7 +8,7 @@ namespace LunaGilTracker.Core.Backfill;
 /// </summary>
 /// <param name="ItemId">The item id.</param>
 /// <param name="Scope">The entry's own scope.</param>
-/// <param name="CrossWorld">The entry's effective cross-world flag (see <c>WatchListService.IsCrossWorld</c>).</param>
+/// <param name="CrossWorld">Whether the entry's past sales are asked in every reach data center (no caller sets it since 1.11.0.0, which ignores the cross-world choices; listings are planned for every item whatever it says).</param>
 /// <param name="IsFresh">True when the cache rule says this (scope, item) needs no fetch.</param>
 public sealed record BackfillItem(uint ItemId, MarketScope Scope, bool CrossWorld, bool IsFresh);
 

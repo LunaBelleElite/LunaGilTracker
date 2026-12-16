@@ -52,18 +52,6 @@ public static class SettingsLabels
     /// <summary>Widget id key of <see cref="SuppressOnThinSales"/>.</summary>
     public const string SuppressOnThinSalesId = "Suppress the flag on thin sales";
 
-    /// <summary>Label of the judged-price choice.</summary>
-    public const string JudgeBy = "Compare prices using";
-
-    /// <summary>Widget id key of <see cref="JudgeBy"/>.</summary>
-    public const string JudgeById = "Judge by";
-
-    /// <summary>First choice of <see cref="JudgeBy"/>: the price where the item is watched.</summary>
-    public const string JudgeByOwnScope = "The price where I'm watching";
-
-    /// <summary>Second choice of <see cref="JudgeBy"/>: the data-center figure.</summary>
-    public const string JudgeByDataCenter = "The lowest price in the whole data center";
-
     /// <summary>Label of the days of detailed history.</summary>
     public const string FullResolutionDays = "Days of detailed price history";
 

@@ -217,7 +217,7 @@ public sealed class UniversalisClient : IUniversalisClient, IBudgetedHistoryClie
     {
         var url = ApiBase + "history/" + Uri.EscapeDataString(PathName(scope.Name)) + "/" + itemId
             + "?entriesToReturn=" + cap + "&entriesWithin=" + withinSeconds;
-        var (body, kind) = await SendAsync(url, ct).ConfigureAwait(false);
+        var (body, kind) = await SendAsync(url, ct, gap: UniversalisLimits.HistoryRequestGap).ConfigureAwait(false);
         if (body is null)
         {
             return (null, kind);
@@ -250,14 +250,15 @@ public sealed class UniversalisClient : IUniversalisClient, IBudgetedHistoryClie
 
     /// <summary>
     /// Waits the gap (200 ms, never below <see cref="UniversalisLimits.MinRequestGap"/>) when any request was sent before by this client (whatever its kind), then sends with
-    /// the retry rules. Never waits before the client's first request.
+    /// the retry rules. Never waits before the client's first request. A <paramref name="gap"/> replaces the client's gap for this request
+    /// (past-sales requests pass <see cref="UniversalisLimits.HistoryRequestGap"/>); the floor still applies to it.
     /// </summary>
-    private async Task<(string? Body, FetchFailureKind? Kind)> SendAsync(string url, CancellationToken ct, Action? beforeSend = null)
+    private async Task<(string? Body, FetchFailureKind? Kind)> SendAsync(string url, CancellationToken ct, Action? beforeSend = null, TimeSpan? gap = null)
     {
         ct.ThrowIfCancellationRequested();
         if (_sentAny)
         {
-            await _delay.Delay(_gap, ct).ConfigureAwait(false);
+            await _delay.Delay(Floor(gap ?? _gap), ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
         }
 

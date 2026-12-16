@@ -33,19 +33,19 @@ public sealed class PriceQuery : IPriceQuery
     }
 
     /// <inheritdoc />
-    public LatestPrice? GetLatest(MarketScope scope, uint itemId) => Newest(scope, itemId, null);
+    public LatestPrice? GetLatest(MarketScope scope, uint itemId) => Newest(scope, itemId, null, false);
 
     /// <inheritdoc />
     public LatestPrice? GetLatest(MarketScope scope, uint itemId, WatchQuality quality)
     {
         if (quality != WatchQuality.Either)
         {
-            return Newest(scope, itemId, quality == WatchQuality.Hq ? Quality.Hq : Quality.Nq);
+            return Newest(scope, itemId, quality == WatchQuality.Hq ? Quality.Hq : Quality.Nq, true);
         }
 
         // NQ/HQ (user decision, 2026-12-12): the cheaper of the two newest prices. A price past the stale limit does not
         // compete with one that is within it. A quality that has sold out has no price here at all (see Newest).
-        var both = new[] { Newest(scope, itemId, Quality.Nq), Newest(scope, itemId, Quality.Hq) }.OfType<LatestPrice>().ToArray();
+        var both = new[] { Newest(scope, itemId, Quality.Nq, true), Newest(scope, itemId, Quality.Hq, true) }.OfType<LatestPrice>().ToArray();
         var now = _clock.UtcNow;
         var staleAfter = _settings().StaleAfter;
         return both
@@ -55,7 +55,9 @@ public sealed class PriceQuery : IPriceQuery
             .FirstOrDefault();
     }
 
-    private LatestPrice? Newest(MarketScope scope, uint itemId, Quality? quality)
+    // reach false: the scope's own price, as the IPC answers it (IPC GetLatestPrice keeps its shape and its own-world meaning).
+    // reach true (an entry lookup, since 1.11.0.0): the reach lowest of a world scope with its holder, as the flags judge it.
+    private LatestPrice? Newest(MarketScope scope, uint itemId, Quality? quality, bool reach)
     {
         var newest = _store.ReadItem(scope, itemId)
             .OfType<SnapLine>()
@@ -64,16 +66,24 @@ public sealed class PriceQuery : IPriceQuery
             .Where(s => quality is null || s.Key.Quality == quality)
             // What stands for each quality (see SaleRules.Standing), and only then whether it has a price: none means sold
             // out, so an older price of that quality is gone. With no quality asked, the newest of those that still have one.
-            // Review R12 (2026-12-11): Standing never takes a listings snapshot, a cross-world table figure.
+            // Review R12 (2026-12-11): Standing never takes a listings snapshot, a cross-world table figure. A reach lookup judges
+            // as the flags do (SaleRules.Judged): a world's newest snapshot with a reach or region figure counts even when the world itself sold out.
             .GroupBy(s => s.Key.Quality)
-            .Select(g => SaleRules.Standing(g))
+            .Select(g => reach ? SaleRules.Judged(g, scope) : SaleRules.Standing(g))
             .OfType<PriceSnapshot>()
-            .Where(s => s.MinListing is not null)
-            .OrderByDescending(s => s.CapturedAt)
+            .Select(s => new { Snap = s, Figure = reach ? ReachLowest.Stored(s, scope) : s.MinListing is { } own ? new ReachFigure(own, null) : (ReachFigure?)null })
+            .Where(x => x.Figure is not null)
+            .OrderByDescending(x => x.Snap.CapturedAt)
             .FirstOrDefault();
         return newest is null
             ? null
-            : new LatestPrice(newest.Key, newest.MinListing!.Value, newest.Source, newest.CapturedAt, newest.DataTime);
+            // Review fix 2026-12-15: the time of an entry lookup is that of the world holding the figure shown (see ReachLowest.StoredDataTime);
+            // an own-world lookup (the IPC) keeps the snapshot's own time.
+            : new LatestPrice(newest.Snap.Key, newest.Figure!.Value.Price, newest.Snap.Source, newest.Snap.CapturedAt,
+                (reach ? ReachLowest.StoredDataTime(newest.Snap, scope) : null) ?? newest.Snap.DataTime)
+            {
+                ReachWorldId = newest.Figure.Value.WorldId,
+            };
     }
 
     /// <summary>

@@ -23,7 +23,8 @@ namespace LunaGilTracker.Windows;
 /// </summary>
 public sealed class CrossWorldWindow : Window
 {
-    private const string EmptyTrendText = "No past sales stored yet. Press Check with past sales on.";
+    // Superseded 2026-12-15 (1.11.0.0): was "No past sales stored yet. Press Check with past sales on." (a check no longer fetches past sales)
+    private const string EmptyTrendText = "No past sales stored yet. They download slowly after a check when Fetch past sales is on.";
     private const string DateFormat = "yyyy-MM-dd HH:mm";
 
     private static readonly Vector4 GreyColor = new(0.6f, 0.6f, 0.6f, 1f);
@@ -56,6 +57,10 @@ public sealed class CrossWorldWindow : Window
     private readonly Func<ThemeSettings>? _getTheme;
     private IDisposable? _style;
     private CrossWorldTable? _table;
+    private IReadOnlyList<CrossWorldRow> _sortedRows = Array.Empty<CrossWorldRow>();
+    private CrossWorldColumn _sortColumn = CrossWorldSort.DefaultColumn;
+    private bool _sortDescending;
+    private bool _resort = true;
     private TrendResult? _trend;
     private IReadOnlyList<WorldRecord> _worlds = Array.Empty<WorldRecord>();
     private float[] _plot = Array.Empty<float>();
@@ -77,7 +82,7 @@ public sealed class CrossWorldWindow : Window
         TimeZoneInfo zone,
         IPluginLog log,
         Func<ThemeSettings>? getTheme = null)
-        : base("Luna Gil Tracker: Across Worlds###LGTCrossWorld")
+        : base("Luna Gil Tracker: Prices Across Worlds###LGTCrossWorld")
     {
         _query = query;
         _reach = reach;
@@ -142,6 +147,8 @@ public sealed class CrossWorldWindow : Window
         _dirty = false;
         // Cleared first, so a failing read leaves a blank view and not the previous item's figures under this item's title.
         _table = null;
+        _resort = true;
+        _sortedRows = Array.Empty<CrossWorldRow>();
         _trend = null;
         _plot = Array.Empty<float>();
         var now = _now();
@@ -215,8 +222,9 @@ public sealed class CrossWorldWindow : Window
 
     private void DrawTable(CrossWorldTable table)
     {
-        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingStretchProp
-            | ImGuiTableFlags.Resizable;
+        // Sortable: click a header to sort, click again to reverse. The sort lasts while the plugin runs and is not saved.
+        const ImGuiTableFlags flags = ImGuiTableFlags.Sortable | ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders
+            | ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.Resizable;
         if (!ImGui.BeginTable("lgt-crossworld", 6, flags))
         {
             return;
@@ -224,15 +232,16 @@ public sealed class CrossWorldWindow : Window
 
         try
         {
-            ImGui.TableSetupColumn("World");
-            ImGui.TableSetupColumn("Lowest listing");
-            ImGui.TableSetupColumn("Last sale");
-            ImGui.TableSetupColumn("Median");
-            ImGui.TableSetupColumn("Sales/day");
-            ImGui.TableSetupColumn("Coverage / data age");
+            ImGui.TableSetupColumn("World", ImGuiTableColumnFlags.None, 0f, (uint)CrossWorldColumn.World);
+            ImGui.TableSetupColumn("Lowest listing", ImGuiTableColumnFlags.DefaultSort, 0f, (uint)CrossWorldColumn.Lowest);
+            ImGui.TableSetupColumn("Last sale", ImGuiTableColumnFlags.None, 0f, (uint)CrossWorldColumn.LastSale);
+            ImGui.TableSetupColumn("Median", ImGuiTableColumnFlags.None, 0f, (uint)CrossWorldColumn.Median);
+            ImGui.TableSetupColumn("Sales/day", ImGuiTableColumnFlags.None, 0f, (uint)CrossWorldColumn.SalesPerDay);
+            ImGui.TableSetupColumn("Coverage / data age", ImGuiTableColumnFlags.None, 0f, (uint)CrossWorldColumn.DataAge);
             DrawHeaderRow(TableHeaderTips);
+            ApplySortSpecs(table);
 
-            foreach (var r in table.Rows)
+            foreach (var r in _sortedRows)
             {
                 DrawRow(r);
             }
@@ -245,6 +254,35 @@ public sealed class CrossWorldWindow : Window
         }
 
         ImGui.TextDisabled("The median in the All worlds row is " + TrendBuilder.CombinedMedianLabel + ".");
+    }
+
+    // Reads the header clicks. The rows are re-sorted when the choice changes and when the table was rebuilt (Recompute sets
+    // _resort), never every frame.
+    private void ApplySortSpecs(CrossWorldTable table)
+    {
+        var specs = ImGui.TableGetSortSpecs();
+        var changed = false;
+        if (!specs.IsNull && specs.SpecsDirty)
+        {
+            specs.SpecsDirty = false;
+            if (specs.SpecsCount > 0)
+            {
+                var first = specs.Specs;
+                var column = (CrossWorldColumn)first.ColumnUserID;
+                if (Enum.IsDefined(column))
+                {
+                    _sortColumn = column;
+                    _sortDescending = first.SortDirection == ImGuiSortDirection.Descending;
+                    changed = true;
+                }
+            }
+        }
+
+        if (changed || _resort)
+        {
+            _resort = false;
+            _sortedRows = CrossWorldSort.Sort(table.Rows, _sortColumn, _sortDescending);
+        }
     }
 
     private void DrawRow(CrossWorldRow r)

@@ -37,6 +37,7 @@ public sealed record RowCheckStatus(DateTimeOffset? LastChecked, FetchFailureKin
 /// <param name="LastSale">Unit price of the newest stored sale.</param>
 /// <param name="SalesPerDayText">Sales/day column.</param>
 /// <param name="SalesPerDay">Sales per day over the last 30 full days.</param>
+/// <param name="ReachWorldName">Since 1.11.0.0: the name of the world holding the Current lowest, or null when it is not known or the price is the scope's own.</param>
 public sealed record WatchRow(
     WatchEntry Entry, string Name, string QualityLabel, string? ScopeText,
     string TargetText, long? Target, string CurrentText, long? Current,
@@ -45,7 +46,8 @@ public sealed record WatchRow(
     TimeSpan? DataAge, string DataAgeText, bool IsStale,
     string LastCheckedText, DateTimeOffset? LastChecked, bool LastCheckFailed, string? FailureTooltip,
     string? PastSalesNote = null, string? PastSalesTooltip = null,
-    string LastSaleText = "-", long? LastSale = null, string SalesPerDayText = "-", double? SalesPerDay = null);
+    string LastSaleText = "-", long? LastSale = null, string SalesPerDayText = "-", double? SalesPerDay = null,
+    string? ReachWorldName = null);
 
 /// <summary>A past-sales note for one row.</summary>
 /// <param name="Note">The short note.</param>
@@ -62,23 +64,23 @@ public static class WatchRows
     /// <param name="homeWorld">The home world, if known.</param>
     /// <param name="status">Our fetch status per entry.</param>
     /// <param name="staleAfter">Stale threshold; default 24 h.</param>
-    /// <param name="crossWorldEffective">Whether the entry tracks across worlds (its effective setting); null means never.</param>
     /// <param name="pastSalesNote">The past-sales note for an entry, or null for none; null means no notes.</param>
     /// <param name="sales">Stored past sales, or null to show no past-sale figures.</param>
     /// <param name="salesReadFailed">Told when reading an entry.s past sales throws; the row then shows dashes.</param>
+    /// <param name="worldName">Names a world by id (the holder of the reach lowest), or null for no names; an id it does not know shows no name.</param>
     /// <returns>The rows, in watch-list order.</returns>
     public static IReadOnlyList<WatchRow> Build(IPriceQuery query, IItemNames names, DateTimeOffset now,
         MarketScope? homeWorld, Func<WatchEntry, RowCheckStatus?> status, TimeSpan? staleAfter = null,
-        Func<WatchEntry, bool>? crossWorldEffective = null, Func<WatchEntry, RowPastSales?>? pastSalesNote = null,
-        ISalesHistoryQuery? sales = null, Action<Exception>? salesReadFailed = null)
+        Func<WatchEntry, RowPastSales?>? pastSalesNote = null,
+        ISalesHistoryQuery? sales = null, Action<Exception>? salesReadFailed = null, Func<uint, string?>? worldName = null)
     {
         var stale = staleAfter ?? TimeSpan.FromHours(24);
         var rows = new List<WatchRow>();
         foreach (var entry in query.GetWatchList())
         {
             rows.Add(BuildRow(query, names, now, homeWorld, status, stale, entry,
-                crossWorldEffective?.Invoke(entry) ?? false, pastSalesNote?.Invoke(entry),
-                sales is null ? null : SaleFiguresOf(sales, entry, now, salesReadFailed)));
+                pastSalesNote?.Invoke(entry),
+                sales is null ? null : SaleFiguresOf(sales, entry, now, salesReadFailed), worldName));
         }
 
         return rows;
@@ -86,7 +88,7 @@ public static class WatchRows
 
     private static WatchRow BuildRow(IPriceQuery query, IItemNames names, DateTimeOffset now, MarketScope? homeWorld,
         Func<WatchEntry, RowCheckStatus?> status, TimeSpan staleAfter, WatchEntry entry,
-        bool allWorlds, RowPastSales? pastSales, SaleFigures? figures)
+        RowPastSales? pastSales, SaleFigures? figures, Func<uint, string?>? worldName)
     {
         var latest = query.GetLatest(entry.Scope, entry.ItemId, entry.Quality);
         var flags = query.GetFlags(entry.Scope, entry.ItemId, entry.Quality)
@@ -130,6 +132,10 @@ public static class WatchRows
             }
         }
 
+        // The reach lowest's holder; an in-game price names its own world instead, and an id nobody can name shows no name.
+        var holder = !inGame && latest?.ReachWorldId is { } holderId ? worldName?.Invoke(holderId) : null;
+        holder = string.IsNullOrWhiteSpace(holder) ? null : holder;
+
         var st = status(entry);
         TimeSpan? since = st?.LastChecked is null ? null : now - st.LastChecked.Value;
         var failed = st?.LastFailure is not null;
@@ -138,10 +144,10 @@ public static class WatchRows
             entry,
             names.NameOf(entry.ItemId),
             entry.Quality switch { WatchQuality.Hq => "HQ", WatchQuality.Either => "NQ/HQ", _ => "NQ" },
-            ScopeText(entry.Scope, homeWorld, allWorlds),
+            ScopeText(entry.Scope, homeWorld),
             UiText.GilText(entry.TargetPrice),
             entry.TargetPrice,
-            UiText.CurrentText(latest?.MinListing, inGame, world, either ? latest?.Key.Quality : null),
+            UiText.CurrentText(latest?.MinListing, inGame, world, either ? latest?.Key.Quality : null, holder),
             latest?.MinListing,
             UiText.GilText(typicalFlag?.TypicalPrice),
             typicalFlag?.TypicalPrice,
@@ -161,7 +167,8 @@ public static class WatchRows
             UiText.LastSaleText(figures?.LastPrice, figures?.LastAt, now),
             figures?.LastPrice,
             UiText.SalesPerDayText(figures?.PerDay),
-            figures?.PerDay);
+            figures?.PerDay,
+            holder);
     }
 
     private static bool IsStaleFlag(SaleFlag flag) => flag.Notes.Any(n => n.Kind == FlagNoteKind.Stale);
@@ -180,20 +187,19 @@ public static class WatchRows
         }
     }
 
-    private static string? ScopeText(MarketScope scope, MarketScope? homeWorld, bool allWorlds)
+    // 2026-12-15 (1.11.0.0): the " + all worlds" suffix is gone; every entry is priced across the chosen reach, so it said nothing.
+    private static string? ScopeText(MarketScope scope, MarketScope? homeWorld)
     {
-        const string AllWorlds = " + all worlds";
         if (homeWorld is { } home && scope.Equals(home))
         {
-            return allWorlds ? scope.Name + AllWorlds : null;
+            return null;
         }
 
-        var text = scope.Kind switch
+        return scope.Kind switch
         {
             ScopeKind.DataCenter => scope.Name + " (data center)",
             ScopeKind.Region => scope.Name + " (region)",
             _ => scope.Name,
         };
-        return allWorlds ? text + AllWorlds : text;
     }
 }

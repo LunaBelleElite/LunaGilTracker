@@ -173,26 +173,6 @@ public sealed class WatchListService
     public WatchListChangeResult SetOverrides(uint itemId, WatchQuality quality, MarketScope scope, RuleOverrides? overrides) =>
         Edit(itemId, quality, scope, e => e with { Overrides = overrides });
 
-    /// <summary>Changes an entry's own cross-world choice. The entry's identity (item, quality, scope) is unchanged.</summary>
-    /// <param name="itemId">The entry's item id.</param>
-    /// <param name="quality">The entry's quality.</param>
-    /// <param name="scope">The entry's scope.</param>
-    /// <param name="mode">The new mode; an undefined value is stored as <see cref="CrossWorldMode.Inherit"/>.</param>
-    /// <returns>The outcome.</returns>
-    public WatchListChangeResult SetCrossWorld(uint itemId, WatchQuality quality, MarketScope scope, CrossWorldMode mode) =>
-        Edit(itemId, quality, scope, e => e with { CrossWorld = Enum.IsDefined(mode) ? mode : CrossWorldMode.Inherit });
-
-    /// <summary>Whether an entry tracks across worlds: an entry's own On or Off wins, otherwise the global setting decides.</summary>
-    /// <param name="entry">The watch entry.</param>
-    /// <param name="trackAcrossWorlds">The global <c>TrackAcrossWorlds</c> setting.</param>
-    /// <returns>True when the entry is tracked across worlds.</returns>
-    public static bool IsCrossWorld(WatchEntry entry, bool trackAcrossWorlds) => entry.CrossWorld switch
-    {
-        CrossWorldMode.On => true,
-        CrossWorldMode.Off => false,
-        _ => trackAcrossWorlds,
-    };
-
     /// <summary>Moves an entry to another scope.</summary>
     /// <param name="itemId">The entry's item id.</param>
     /// <param name="quality">The entry's quality.</param>

@@ -72,6 +72,23 @@ public sealed class MainWindow : Window, IDisposable
     private readonly object _pastLock = new();
     private readonly Dictionary<uint, RowPastSales> _pastNotes = new();
 
+    // 2026-12-15 (1.11.0.0): the slow background past-sales run (PastSalesRunner). Never inside a check: a check pauses it first and
+    // starts it again when it ends. The line and the short result are written by the run's tasks and read by Draw only.
+    private readonly PastSalesRunner? _past;
+    private readonly object _pastGate = new();
+    private volatile CancellationTokenSource? _pastCts;
+    private volatile bool _pastOurs;
+    private volatile bool _disposed;
+    private volatile string _pastLine = string.Empty;
+    private volatile string _pastDoneLine = string.Empty;
+    // Draw thread only: Check was pressed while a past-sales run was going; the check is planned and started once it has stopped.
+    private Task? _pausing;
+    private IReadOnlyList<WatchEntry>? _pendingEntries;
+    // Draw thread only: the check being set up paused a background run of ours, so declining its prompt starts that run again.
+    private bool _resumeAfterDecline;
+    // The entries the last background run started with: a snapshot taken on the draw thread, so a resume from any thread reads no live list.
+    private volatile IReadOnlyList<WatchEntry> _backgroundEntries = Array.Empty<WatchEntry>();
+
     // Check run state: written by the background task, read by Draw.
     private CancellationTokenSource? _cts;
     private Task? _runTask;
@@ -96,12 +113,6 @@ public sealed class MainWindow : Window, IDisposable
     private string _addItemLabel = string.Empty;
     private int _addQuality;
     private string _addTarget = string.Empty;
-    // The add box's world picker: the choice list is cached and rebuilt only when the world data, home or known data-center list changes.
-    private IReadOnlyList<WorldChoice> _worldChoices = Array.Empty<WorldChoice>();
-    private int _worldChoicesWorldCount = -1;
-    private uint? _worldChoicesHome;
-    private IReadOnlyList<DataCenterInfo>? _worldChoicesDcList;
-    private uint _addWorldId;
     private readonly Func<ThemeSettings> _getTheme;
     private string _message = string.Empty;
     private WatchEntry? _editEntry;
@@ -128,6 +139,7 @@ public sealed class MainWindow : Window, IDisposable
     /// <param name="getTheme">Supplies the colour theme, read each frame; null means the default theme.</param>
     /// <param name="sales">Stored past sales for the Last sale and Sales/day columns; null leaves them empty.</param>
     /// <param name="onChecked">Told after a check has finished: the watch list as it was at the start, what the check did, and when it started. It must not block.</param>
+    /// <param name="pastSales">The background past-sales runner; null leaves past sales out (no line, no automatic fetch).</param>
     public MainWindow(
         CheckInService check,
         WatchListService watch,
@@ -145,7 +157,8 @@ public sealed class MainWindow : Window, IDisposable
         Action<uint, Quality, string>? openCrossWorld = null,
         Func<ThemeSettings>? getTheme = null,
         ISalesHistoryQuery? sales = null,
-        Action<IReadOnlyList<WatchEntry>, CheckInSummary, DateTimeOffset>? onChecked = null)
+        Action<IReadOnlyList<WatchEntry>, CheckInSummary, DateTimeOffset>? onChecked = null,
+        PastSalesRunner? pastSales = null)
         : base("Luna Gil Tracker: Price Watch List###LunaGilTrackerMain", ImGuiWindowFlags.None, false)
     {
         _getTheme = getTheme ?? (() => new ThemeSettings());
@@ -165,6 +178,11 @@ public sealed class MainWindow : Window, IDisposable
         _openCrossWorld = openCrossWorld;
         _sales = sales;
         _onChecked = onChecked;
+        _past = pastSales;
+        if (_past is not null)
+        {
+            _past.Completed += OnPastSalesCompleted;
+        }
 
         if (Enum.TryParse<WatchColumn>(settings.SortColumn, out var col) && Enum.IsDefined(col))
         {
@@ -175,9 +193,22 @@ public sealed class MainWindow : Window, IDisposable
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(640, 320), MaximumSize = new Vector2(4000, 4000) };
     }
 
-    /// <summary>Cancels a running check, if any, and waits up to two seconds for it to stop so it cannot write after the plugin is gone.</summary>
+    /// <summary>
+    /// Cancels a running check and any past-sales run (background or one-item), and waits up to two seconds in all for them to stop so
+    /// they cannot write after the plugin is gone. No new past-sales run starts once this has been called.
+    /// </summary>
     public void Dispose()
     {
+        lock (_pastGate)
+        {
+            _disposed = true;
+        }
+
+        if (_past is not null)
+        {
+            _past.Completed -= OnPastSalesCompleted;
+        }
+
         try
         {
             _cts?.Cancel();
@@ -186,9 +217,18 @@ public sealed class MainWindow : Window, IDisposable
         {
         }
 
+        // Cancels whatever past-sales run is going; the delay and the request both take the token, so this is quick.
+        var pausing = _past?.PauseAsync();
         try
         {
-            _runTask?.Wait(TimeSpan.FromSeconds(2));
+            var deadline = TimeSpan.FromSeconds(2);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            _runTask?.Wait(deadline);
+            if (pausing is not null)
+            {
+                var left = deadline - watch.Elapsed;
+                pausing.Wait(left > TimeSpan.Zero ? left : TimeSpan.Zero);
+            }
         }
         catch (Exception)
         {
@@ -270,8 +310,10 @@ public sealed class MainWindow : Window, IDisposable
 
         _dirty = false;
         _lastRefresh = now;
-        // Not while a check runs: the full plan reads the backfill state, which the running check is also using.
-        if (!_running)
+        // Not while a check runs: the full plan reads the backfill state, which the running check is also using. Nor while a one-item
+        // past-sales run goes (it may be fetching the data-center list). The background run is fine: it only reads the list it already
+        // has and writes the state atomically, so the plan after a check is not held back for the hour it can take.
+        if (!_running && _pausing is null && (_past is null || !_past.IsRunning || _pastOurs))
         {
             var full = _check.PlanCheck(_watch.Entries);
             _lastPlan = full;
@@ -322,7 +364,7 @@ public sealed class MainWindow : Window, IDisposable
 
         var rows = WatchRows.Build(
             reads, _names, now, home, Status, TimeSpan.FromHours(_settings.StaleAfterHours),
-            e => WatchListService.IsCrossWorld(e, _settings.TrackAcrossWorlds), PastNote, _sales, LogSalesFailure);
+            PastNote, _sales, LogSalesFailure, WorldNameOf);
         _rows = _sortColumn is { } c ? WatchSort.Sort(rows, c, _sortDescending) : WatchSort.Default(rows);
     }
 
@@ -337,7 +379,20 @@ public sealed class MainWindow : Window, IDisposable
 
     private void DrawControls()
     {
-        var running = _running;
+        // Check was pressed while past sales were going: the run has stopped now, so plan and start the check.
+        if (_pausing is { IsCompleted: true })
+        {
+            _pausing = null;
+            var pending = _pendingEntries;
+            _pendingEntries = null;
+            if (pending is not null)
+            {
+                BeginCheckNow(pending);
+            }
+        }
+
+        var pastPausing = _pausing is not null;
+        var running = _running || pastPausing;
         if (running)
         {
             ImGui.BeginDisabled();
@@ -361,7 +416,7 @@ public sealed class MainWindow : Window, IDisposable
         }
 
         ImGui.SameLine();
-        if (running)
+        if (_running)
         {
             if (ImGui.Button("Cancel"))
             {
@@ -401,7 +456,11 @@ public sealed class MainWindow : Window, IDisposable
             ImGui.TextDisabled(UiText.OtherWorldsLaterText);
         }
 
-        if (running)
+        if (pastPausing)
+        {
+            ImGui.TextUnformatted(UiText.PastSalesPausingForCheckText);
+        }
+        else if (running)
         {
             ImGui.TextUnformatted(_progressText);
         }
@@ -414,6 +473,8 @@ public sealed class MainWindow : Window, IDisposable
             ImGui.TextWrapped(_resultLine);
         }
 
+        DrawPastSalesLine();
+
         if (_watch.IsNewerFormat)
         {
             ImGui.TextColored(WarnColor, "The watch list was saved by a newer version. It is shown but cannot be changed.");
@@ -425,6 +486,172 @@ public sealed class MainWindow : Window, IDisposable
         else if (_watch.SkippedOnLoad > 0)
         {
             ImGui.TextColored(WarnColor, _watch.SkippedOnLoad.ToString(CultureInfo.InvariantCulture) + " watch-list entries could not be loaded.");
+        }
+    }
+
+    // The muted past-sales line under the check area: where the slow background run is, with a button that stops only that run; after it, its
+    // short result until the next check starts. Past sales are never described as part of the check.
+    private void DrawPastSalesLine()
+    {
+        var line = _pastLine;
+        if (line.Length > 0)
+        {
+            ImGui.TextDisabled(line);
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Stop past sales##lgt-bg"))
+            {
+                StopPastSales();
+            }
+
+            Tip.Last(PriceTips.StopPastSales);
+            return;
+        }
+
+        var done = _pastDoneLine;
+        if (done.Length > 0 && !_running)
+        {
+            ImGui.PushTextWrapPos(0f);
+            try
+            {
+                ImGui.TextDisabled(done);
+            }
+            finally
+            {
+                ImGui.PopTextWrapPos();
+            }
+        }
+    }
+
+    // Cancels the background run only; a check is not touched.
+    private void StopPastSales()
+    {
+        try
+        {
+            _pastCts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    /// <summary>
+    /// True while a check is running, being set up (waiting for past sales to make way) or asking a question. The history window's Fetch
+    /// past sales button is off during this. Read it on the draw thread only.
+    /// </summary>
+    public bool CheckInProgress => _running || _pausing is not null || _stage != CheckStage.None;
+
+    /// <summary>
+    /// Starts the slow background past-sales run again, after a one-item run had paused it, over the entries that run started with. Does
+    /// nothing while a check is running or asking (the check starts it again when it ends), when one is already going, or after the window
+    /// was disposed. Safe from any thread: it reads no live list.
+    /// </summary>
+    /// <param name="world">World data taken on the draw thread, or null.</param>
+    public void ResumePastSales(WorldSnapshot? world) => StartBackground(_backgroundEntries, world, afterCheck: false);
+
+    // Starts the background run when items are due. Either from the end of a check (afterCheck, while _running is still true, so no
+    // other check can begin) or later (refused while a check runs). Registration happens under _pastGate, as does _running = true in
+    // StartRun, so a check either sees this run and pauses it, or this call sees the check and does not start.
+    private void StartBackground(IReadOnlyList<WatchEntry> entries, WorldSnapshot? world, bool afterCheck)
+    {
+        var past = _past;
+        if (past is null)
+        {
+            return;
+        }
+
+        try
+        {
+            lock (_pastGate)
+            {
+                if (_disposed || past.IsRunning || (!afterCheck && (_running || _stage != CheckStage.None || _pausing is not null)))
+                {
+                    return;
+                }
+
+                if (past.ItemsDue(entries, world).Count == 0)
+                {
+                    return;
+                }
+
+                var cts = new CancellationTokenSource();
+                _pastCts = cts;
+                _pastOurs = true;
+                _backgroundEntries = entries;
+                _pastLine = UiText.PastSalesProgressLine(new PastSalesProgress(0, 0, 0, 0, 0, PastSalesPhase.Waiting, 0, 0, 0));
+                _pastDoneLine = string.Empty;
+                var progress = new InlineProgress<PastSalesProgress>(p => _pastLine = UiText.PastSalesProgressLine(p));
+                // RunAsync registers the run before its first await, so by the time this returns a check's PauseAsync can see it.
+                _ = RunBackgroundAsync(past, entries, progress, world, cts);
+            }
+        }
+        catch (Exception ex)
+        {
+            _pastOurs = false;
+            _pastLine = string.Empty;
+            _log.Error("[LGT] past sales could not be started: {Error}", LogScrub.Error(ex));
+            _pastDoneLine = "Past sales could not be started. See the log.";
+        }
+    }
+
+    private async Task RunBackgroundAsync(
+        PastSalesRunner past, IReadOnlyList<WatchEntry> entries, IProgress<PastSalesProgress> progress, WorldSnapshot? world, CancellationTokenSource cts)
+    {
+        try
+        {
+            await past.RunAsync(entries, PastSalesMode.Background, progress, cts.Token, world).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // Never thrown into anything: shown as a muted line.
+            _log.Error("[LGT] past sales failed: {Error}", LogScrub.Error(ex));
+            _pastDoneLine = "Past sales stopped unexpectedly. See the log.";
+        }
+        finally
+        {
+            _pastOurs = false;
+            _pastLine = string.Empty;
+            _pastCts = null;
+            cts.Dispose();
+            _dirty = true;
+        }
+    }
+
+    // Every run's end, background or one-item: the row notes follow the result, and a background run's short result is kept for the line.
+    private void OnPastSalesCompleted(PastSalesResult result)
+    {
+        try
+        {
+            var notes = PastSalesRowNotes.Build(result, DateOnly.FromDateTime(_clock.UtcNow.UtcDateTime));
+            lock (_pastLock)
+            {
+                foreach (var (id, note) in notes)
+                {
+                    if (note is null)
+                    {
+                        _pastNotes.Remove(id);
+                    }
+                    else
+                    {
+                        _pastNotes[id] = note;
+                    }
+                }
+            }
+
+            if (result.Mode == PastSalesMode.Background)
+            {
+                _pastDoneLine = UiText.PastSalesDoneLine(result);
+            }
+
+            foreach (var p in result.WriteProblems)
+            {
+                _log.Warning("[LGT] history write problem for {0} item {1}: {2}", p.Scope.Name, p.ItemId, p.Error is { } error ? LogScrub.Paths(error) : p.Outcome?.ToString() ?? "unknown");
+            }
+
+            _dirty = true;
+        }
+        catch (Exception ex)
+        {
+            _log.Error("[LGT] past sales notes failed: {Error}", LogScrub.Error(ex));
         }
     }
 
@@ -443,11 +670,29 @@ public sealed class MainWindow : Window, IDisposable
     // past the ceiling (no kind needs approval any more, 2026-12-12). Only StartRun sends anything.
     private void BeginCheck(IReadOnlyList<WatchEntry> entries)
     {
-        if (_running)
+        if (_running || _pausing is not null)
         {
             return;
         }
 
+        // The check has priority: a past-sales run is stopped first (what it finished stays saved, and it starts again after the check).
+        // Planning waits for it because the plan reads the same record the run writes; DrawControls carries on once it has stopped.
+        if (_past is { IsRunning: true } past)
+        {
+            _pendingEntries = entries;
+            _resultLine = string.Empty;
+            // Only a background run of ours is started again after a declined prompt; a one-item run is not restarted.
+            _resumeAfterDecline = _pastOurs;
+            _pausing = past.PauseAsync();
+            return;
+        }
+
+        _resumeAfterDecline = false;
+        BeginCheckNow(entries);
+    }
+
+    private void BeginCheckNow(IReadOnlyList<WatchEntry> entries)
+    {
         _flowEntries = entries;
         _resultLine = string.Empty;
         _stage = CheckStage.None;
@@ -497,10 +742,34 @@ public sealed class MainWindow : Window, IDisposable
             {
                 _stage = CheckStage.None;
                 _resultLine = "Nothing was sent.";
+                RestartBackgroundAfterDecline();
             }
 
             Tip.Last(PromptTips.CancelSend);
         }
+    }
+
+    // 2026-12-16: the check that was declined had paused a background run of ours, and only a check's end started it again, so a declined
+    // prompt left it stopped. Draw thread: the world is taken here. A cancelled or busy check still does not restart it (that is the design).
+    private void RestartBackgroundAfterDecline()
+    {
+        if (!_resumeAfterDecline)
+        {
+            return;
+        }
+
+        _resumeAfterDecline = false;
+        WorldSnapshot? world = null;
+        try
+        {
+            world = _check.SnapshotWorld();
+        }
+        catch (Exception ex)
+        {
+            _log.Error("[LGT] world snapshot failed; past sales read the world live: {Error}", LogScrub.Error(ex));
+        }
+
+        StartBackground(_backgroundEntries, world, afterCheck: false);
     }
 
     private void RecordOutcome(CheckInSummary summary)
@@ -522,13 +791,12 @@ public sealed class MainWindow : Window, IDisposable
             }
         }
 
-        RecordPastSalesNotes(summary);
-
+        // Removed 2026-12-15 (1.11.0.0): RecordPastSalesNotes(summary), which built the row past-sales notes from the check's summary. A check
+        // sends no past sales now (its summary lists are always empty); OnPastSalesCompleted builds them from the runner's result.
         string line;
         if (summary.Cancelled)
         {
-            line = "Cancelled. Checked " + summary.ItemsWritten.ToString(CultureInfo.InvariantCulture)
-                + " of " + summary.ItemsRequested.ToString(CultureInfo.InvariantCulture) + ".";
+            line = UiText.CancelledLine(summary.ItemsWritten, summary.ItemsRequested);
         }
         else if (summary.NotSentOverCeiling)
         {
@@ -548,7 +816,8 @@ public sealed class MainWindow : Window, IDisposable
             var written = summary.Cancelled || summary.StoppedBusy ? summary.HistoryItemsWritten : Math.Max(0, attempted - failedItems);
             FetchFailureKind? why = summary.HistoryFailures.Count > 0 ? summary.HistoryFailures[0].Kind : null;
             line = UiText.BackfillResultLine(
-                summary.ItemsRequested, summary.TotalRequestsSent, summary.RetryLargerSent, written, failedItems, why, summary.ItemsFresh);
+                summary.ItemsRequested, summary.TotalRequestsSent, summary.RetryLargerSent, written, failedItems, why, summary.ItemsFresh,
+                summary.RequestsSent, summary.DataCenterListRequestsSent, summary.ListingRequestsSent, summary.HistoryRequestsSent);
             if (failedIds.Count > 0)
             {
                 line += " " + failedIds.Count.ToString(CultureInfo.InvariantCulture) + " had no price data ("
@@ -595,37 +864,6 @@ public sealed class MainWindow : Window, IDisposable
         }
 
         _resultLine = line;
-    }
-
-    // Turns the failed and truncated past-sales pairs of one run into a note per item (shown on its row). An item the run
-    // asked past sales for starts clean, so a note from an earlier check does not outlive a clean one.
-    private void RecordPastSalesNotes(CheckInSummary summary)
-    {
-        // Review2 A2 (2026-12-11): an item whose pairs were all skipped keeps its earlier note; only attempted pairs start clean.
-        var asked = summary.HistoryPairsAttempted;
-        var today = DateOnly.FromDateTime(_clock.UtcNow.UtcDateTime);
-        lock (_pastLock)
-        {
-            foreach (var id in asked.Select(p => p.ItemId).Distinct())
-            {
-                _pastNotes.Remove(id);
-                var failures = summary.HistoryFailures.Where(f => f.Pair.ItemId == id).ToList();
-                var truncations = summary.Truncations.Where(t => t.Pair.ItemId == id)
-                    .Select(t => UiText.PastSalesTruncatedNote(t.Pair.Scope.Name, Math.Max(1, today.DayNumber - t.CoveredFrom.DayNumber + 1)))
-                    .ToList();
-                if (failures.Count > 0)
-                {
-                    var total = asked.Count(p => p.ItemId == id);
-                    var tooltip = new List<string> { UiText.PastSalesFailedTooltip(failures[0].Kind) };
-                    tooltip.AddRange(truncations.Select(t => t + "."));
-                    _pastNotes[id] = new RowPastSales(UiText.PastSalesFailedNote(failures.Count, total), string.Join("\n", tooltip));
-                }
-                else if (truncations.Count > 0)
-                {
-                    _pastNotes[id] = new RowPastSales(truncations[0], string.Join("\n", truncations.Select(t => t + ".")));
-                }
-            }
-        }
     }
 
     private void DrawAddBox()
@@ -680,8 +918,6 @@ public sealed class MainWindow : Window, IDisposable
         var addEnter = ImGui.InputTextWithHint("##addTarget", "target (opt.)", ref _addTarget, 16, ImGuiInputTextFlags.EnterReturnsTrue);
         Tip.Last(PriceTips.Target);
 
-        DrawWorldPicker();
-
         ImGui.SameLine();
         if (ImGui.Button("Add") || addEnter)
         {
@@ -712,66 +948,26 @@ public sealed class MainWindow : Window, IDisposable
         }
     }
 
-    // Rebuilds the cached choices only when the world list, home world or known data-center list changed. No request is made:
-    // LastKnownDataCenters only reads what an earlier check already fetched.
-    private void RefreshWorldChoices()
+    // Id to name for the reach lowest's holder, rebuilt only when the world count changes (never per frame over the whole list).
+    private Dictionary<uint, string> _worldNames = new();
+    private int _worldNamesCount = -1;
+
+    private string? WorldNameOf(uint id)
     {
         var worlds = _world.Worlds;
-        var home = _world.HomeWorldId;
-        var dcs = _check.LastKnownDataCenters;
-        if (worlds.Count == _worldChoicesWorldCount && home == _worldChoicesHome && ReferenceEquals(dcs, _worldChoicesDcList))
+        if (worlds.Count != _worldNamesCount)
         {
-            return;
-        }
-
-        _worldChoices = WorldChoices.Build(worlds, dcs, home);
-        _worldChoicesWorldCount = worlds.Count;
-        _worldChoicesHome = home;
-        _worldChoicesDcList = dcs;
-        if (_addWorldId != 0 && _worldChoices.All(c => c.Id != _addWorldId))
-        {
-            _addWorldId = 0;
-        }
-    }
-
-    private WorldChoice? SelectedWorldChoice()
-    {
-        if (_addWorldId == 0)
-        {
-            // Default: the stored default scope name, else home. Not latched, so it follows home once the player logs in.
-            return WorldChoices.Resolve(_settings.DefaultScopeName, _worldChoices, _world.HomeWorldId);
-        }
-
-        return _worldChoices.FirstOrDefault(c => c.Id == _addWorldId);
-    }
-
-    private void DrawWorldPicker()
-    {
-        RefreshWorldChoices();
-        var selected = SelectedWorldChoice();
-        ImGui.SetNextItemWidth(200 * ImGuiHelpers.GlobalScale);
-        var open = ImGui.BeginCombo("##addWorld", selected?.Label ?? "Pick a world");
-        Tip.Last(PriceTips.World);
-        if (!open)
-        {
-            return;
-        }
-
-        try
-        {
-            foreach (var choice in _worldChoices)
+            var names = new Dictionary<uint, string>(worlds.Count);
+            foreach (var w in worlds)
             {
-                var isSelected = selected is not null && selected.Id == choice.Id;
-                if (ImGui.Selectable(choice.Label + "###sw" + choice.Id.ToString(CultureInfo.InvariantCulture), isSelected))
-                {
-                    _addWorldId = choice.Id;
-                }
+                names[w.Id] = w.Name;
             }
+
+            _worldNames = names;
+            _worldNamesCount = worlds.Count;
         }
-        finally
-        {
-            ImGui.EndCombo();
-        }
+
+        return _worldNames.TryGetValue(id, out var name) ? name : null;
     }
 
     private void DrawReachRadios()
@@ -794,6 +990,16 @@ public sealed class MainWindow : Window, IDisposable
         }
 
         Tip.Last(ReachSettingsUi.CrossDataCenterTip);
+
+        ImGui.PushStyleColor(ImGuiCol.Text, LedgerThemes.Resolve(_getTheme()).TextMuted);
+        try
+        {
+            ImGui.TextWrapped(ReachSettingsUi.SearchLine);
+        }
+        finally
+        {
+            ImGui.PopStyleColor();
+        }
 
         if (changed)
         {
@@ -844,10 +1050,9 @@ public sealed class MainWindow : Window, IDisposable
         }
 
         var quality = _addQuality switch { 1 => WatchQuality.Hq, 2 => WatchQuality.Either, _ => WatchQuality.Nq };
-        // No selectable choice (worlds not loaded yet): a null name lets the watch list reject with its usual home-world message.
-        var choice = SelectedWorldChoice();
-        // WatchListService.Add takes the kind and name (it builds the MarketScope itself); an empty name means the home world.
-        var result = _watch.Add(_addItemId, quality, ScopeKind.World, choice is null ? null : WorldChoices.ScopeNameFor(choice), _dataCenters(), target);
+        // 2026-12-15 (1.11.0.0): there is no world picker; a null name means the home world (storage key only, pricing covers the whole reach).
+        // While the home world is not known the watch list rejects it with its usual "Your home world is not known yet. Log in first."
+        var result = _watch.Add(_addItemId, quality, ScopeKind.World, null, _dataCenters(), target);
         _message = result.Ok ? "Added " + _addItemLabel + "." : ChangeText(result);
         if (result.Ok)
         {
@@ -1119,7 +1324,7 @@ public sealed class MainWindow : Window, IDisposable
 
             Tip.Last(PriceTips.MenuOpenHistory);
 
-            DrawAcrossWorldsMenu(row);
+            DrawShowAcrossWorldsItem(row);
         }
         finally
         {
@@ -1127,28 +1332,12 @@ public sealed class MainWindow : Window, IDisposable
         }
     }
 
-    // The "Across worlds" submenu: the entry's own choice (a tick marks the current one), then the across-worlds window.
-    private void DrawAcrossWorldsMenu(WatchRow row)
+    // 2026-12-15 (1.11.0.0): the "Across worlds" submenu (global setting / On / Off) is gone: every entry is priced across the chosen reach.
+    // What stays is the item that opens the across-worlds window.
+    private void DrawShowAcrossWorldsItem(WatchRow row)
     {
         var e = row.Entry;
-        var menuOpen = ImGui.BeginMenu("Across worlds");
-        Tip.Last(PriceTips.MenuAcrossWorlds);
-        if (menuOpen)
-        {
-            try
-            {
-                var global = "Use the global setting (now " + (_settings.TrackAcrossWorlds ? "on" : "off") + ")";
-                SetCrossWorldItem(row, global, CrossWorldMode.Inherit, PriceTips.MenuInherit);
-                SetCrossWorldItem(row, "On for this item", CrossWorldMode.On, PriceTips.MenuOn);
-                SetCrossWorldItem(row, "Off for this item", CrossWorldMode.Off, PriceTips.MenuOff);
-            }
-            finally
-            {
-                ImGui.EndMenu();
-            }
-        }
-
-        if (_openCrossWorld is not null && ImGui.MenuItem("Show across worlds..."))
+        if (_openCrossWorld is not null && ImGui.MenuItem("Show prices across worlds..."))
         {
             var quality = e.Quality == WatchQuality.Hq ? Quality.Hq : Quality.Nq;
             _openCrossWorld(e.ItemId, quality, row.Name);
@@ -1158,19 +1347,6 @@ public sealed class MainWindow : Window, IDisposable
         {
             Tip.Last(PriceTips.MenuShowAcross);
         }
-    }
-
-    private void SetCrossWorldItem(WatchRow row, string label, CrossWorldMode mode, string tip)
-    {
-        var e = row.Entry;
-        if (ImGui.MenuItem(label, string.Empty, e.CrossWorld == mode))
-        {
-            var result = _watch.SetCrossWorld(e.ItemId, e.Quality, e.Scope, mode);
-            _message = result.Ok ? string.Empty : ChangeText(result);
-            _dirty = true;
-        }
-
-        Tip.Last(tip);
     }
 
     private void StartCheckOne(WatchEntry entry) =>
@@ -1187,8 +1363,15 @@ public sealed class MainWindow : Window, IDisposable
         var cts = new CancellationTokenSource();
         _cts?.Dispose();
         _cts = cts;
-        _running = true;
+        // Under the same lock a background start takes, so a past-sales run either is registered before the pause below looks for it, or
+        // sees the check and does not start.
+        lock (_pastGate)
+        {
+            _running = true;
+        }
+
         _resultLine = string.Empty;
+        _pastDoneLine = string.Empty;
         _progressText = "starting";
         var progress = new InlineProgress<CheckProgress>(p => _progressText = UiText.BackfillProgressLine(
             p.Phase switch
@@ -1222,9 +1405,21 @@ public sealed class MainWindow : Window, IDisposable
         {
             try
             {
+                // The check has priority: a past-sales run that is going stops first (also one that began after Check was pressed).
+                if (_past is not null)
+                {
+                    await _past.PauseAsync().ConfigureAwait(false);
+                }
+
                 var summary = await _check.RunAsync(entries, confirmation, progress, world, cts.Token).ConfigureAwait(false);
                 RecordOutcome(summary);
                 TellChecked(watched, summary, startedAt);
+                // Past sales follow slowly in the background, only after a check that was neither cancelled nor stopped by a busy service.
+                // _running is still true here, so no other check can begin before the run is registered.
+                if (!summary.Cancelled && !summary.StoppedBusy && !cts.IsCancellationRequested)
+                {
+                    StartBackground(watched, world, afterCheck: true);
+                }
             }
             catch (Exception ex)
             {

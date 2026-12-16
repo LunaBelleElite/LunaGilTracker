@@ -24,9 +24,6 @@ public static class SettingsTips
     /// <summary>The suppress on thin sales checkbox.</summary>
     public const string SuppressOnThinSales = "When on, an item with thin sales is never flagged as on sale. When off, it is still flagged and just gets a note.";
 
-    /// <summary>The judge by combo.</summary>
-    public const string JudgeBy = "Which price is judged: the one for the world you watch, or the lowest price across that world's whole data center.";
-
     /// <summary>The full-resolution days input.</summary>
     public const string FullResolutionDays = "How many days every recorded price is kept in full detail. Older days are squashed into one entry per day.";
 
@@ -36,11 +33,11 @@ public static class SettingsTips
     /// <summary>The only record watched checkbox.</summary>
     public const string OnlyRecordWatched = "When on, prices you see in game are saved only for items on your watch list. When off, every item you look at is saved.";
 
-    /// <summary>The default world combo.</summary>
-    public const string DefaultWorld = "The world the add box starts on. Your home world is the default.";
+    // Removed 2026-12-15 (1.11.0.0, with the Default world row): DefaultWorld, "The world the add box starts on. Your home world is the default."
 
     /// <summary>The history days input.</summary>
-    public const string HistoryDays = "How many days of past sales are downloaded the first time an item is checked. More days means more to download.";
+    // Superseded 2026-12-15 (1.11.0.0, twice): was "How many days of past sales are downloaded the first time an item is checked. More days means more to download.", then "...the first time an item is checked. At most 30 days are fetched per item, even if you set more."
+    public const string HistoryDays = "How many days of past sales are downloaded the first time they are fetched for an item. At most 30 days are fetched per item, even if you set more.";
 
     /// <summary>The request ceiling input.</summary>
     public const string RequestCeiling = "A check that needs more requests than this asks you first. The most you can set is 25, to stay inside the market data service's request limit.";

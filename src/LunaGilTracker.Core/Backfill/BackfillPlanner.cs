@@ -69,7 +69,9 @@ public static class BackfillPlanner
 
     /// <summary>
     /// Plans the data-center list, listings and past-sales requests. Plan: items are grouped by id; an item is fetched when any of its entries is not fresh;
-    /// cross-world items get a listings chunk list and one history request per reach data center, own-scope
+    /// since 1.11.0.0 EVERY fetched item gets a listings chunk list for every reach data center, whatever its cross-world flag says (the reach is
+    /// always searched), and past sales keep the per-entry rule below;
+    /// items flagged cross-world (no caller sets the flag since 1.11.0.0) get one history request per reach data center, own-scope
     /// items one history request in their own scope (a world or data center; a region-scoped entry that is not
     /// tracked across worlds gets none); the same (scope, item) is never requested twice.
     /// </summary>
@@ -100,18 +102,20 @@ public static class BackfillPlanner
         }
 
         var crossItems = fetched.Where(f => f.Stale.Any(e => e.CrossWorld)).Select(f => f.ItemId).ToList();
-        var listNeeded = crossItems.Count > 0
-            || fetched.Any(f => f.Stale.Any(e => e.Scope.Kind == ScopeKind.DataCenter));
+        // 1.11.0.0: listings (and so the data-center list) are needed for every fetched item, not only the cross-world ones.
+        var listItems = fetched.Select(f => f.ItemId).ToList();
+        var listNeeded = listItems.Count > 0;
         var crossActive = crossItems.Count > 0 && reach.Count > 0;
+        var listActive = listItems.Count > 0 && reach.Count > 0;
 
         var listings = new List<ListingChunk>();
-        if (crossActive)
+        if (listActive)
         {
             foreach (var dc in reach)
             {
-                for (var i = 0; i < crossItems.Count; i += ListingChunkSize)
+                for (var i = 0; i < listItems.Count; i += ListingChunkSize)
                 {
-                    listings.Add(new ListingChunk(dc, crossItems.Skip(i).Take(ListingChunkSize).ToArray()));
+                    listings.Add(new ListingChunk(dc, listItems.Skip(i).Take(ListingChunkSize).ToArray()));
                 }
             }
         }
@@ -123,15 +127,15 @@ public static class BackfillPlanner
             foreach (var (itemId, stale) in fetched)
             {
                 var seen = new HashSet<MarketScope>();
-                var targets = new List<MarketScope>();
+                var targets = new List<(MarketScope Scope, bool CrossWorld)>();
                 if (crossActive && crossSet.Contains(itemId))
                 {
                     foreach (var dc in reach)
                     {
                         var scope = new MarketScope(ScopeKind.DataCenter, dc);
-                        if (seen.Add(scope))
+                        if (seen.Add(scope) && !FetchedRecently(input, new HistoryPairKey(scope, itemId)))
                         {
-                            targets.Add(scope);
+                            targets.Add((scope, true));
                         }
                     }
                 }
@@ -142,13 +146,13 @@ public static class BackfillPlanner
                 {
                     if (seen.Add(entry.Scope))
                     {
-                        targets.Add(entry.Scope);
+                        targets.Add((entry.Scope, false));
                     }
                 }
 
                 foreach (var target in targets)
                 {
-                    history.Add(BuildRequest(input, itemId, target));
+                    history.Add(BuildRequest(input, itemId, target.Scope, target.CrossWorld));
                 }
             }
         }
@@ -161,23 +165,73 @@ public static class BackfillPlanner
             DataCenterListRequests = listNeeded && !input.DataCenterListCached ? 1 : 0,
             ListingChunks = listings,
             HistoryRequests = history,
-            CrossWorldSkippedNoReach = crossItems.Count > 0 && reach.Count == 0,
+            CrossWorldSkippedNoReach = listItems.Count > 0 && reach.Count == 0,
         };
 
         return plan;
     }
 
-    private static HistoryRequest BuildRequest(BackfillPlanInput input, uint itemId, MarketScope scope)
+    /// <summary>
+    /// Plans the past-sales requests of the background runner (1.11.0.0): for each item in the order given, one request per reach data
+    /// center in reach order, each a window of at most <see cref="BackfillSettings.MaxPastSalesDays"/> days (the whole window when
+    /// the pair has no record, else incremental from the record). Pairs fetched less than <see cref="BackfillSettings.HistoryRepeatAfter"/>
+    /// ago are left out unless <paramref name="force"/> is set. Uses the input's reach, settings, moment, last-fetched lookup and cap
+    /// inputs only; its items and aggregated count are ignored, and <see cref="BackfillSettings.FetchPastSales"/> is not consulted
+    /// (whether to run at all is the caller's decision).
+    /// </summary>
+    /// <param name="input">The plain inputs.</param>
+    /// <param name="itemIds">The items, in watch-list order, each once.</param>
+    /// <param name="force">True to ask for every pair whatever its age (a fetch the user asked for).</param>
+    /// <returns>The requests, item by item.</returns>
+    public static IReadOnlyList<HistoryRequest> PlanPastSales(BackfillPlanInput input, IReadOnlyList<uint> itemIds, bool force)
+    {
+        var reach = input.ReachDataCenters
+            .Select(n => (n ?? string.Empty).Trim())
+            .Where(n => n.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var requests = new List<HistoryRequest>();
+        foreach (var itemId in itemIds.Distinct())
+        {
+            foreach (var dc in reach)
+            {
+                var scope = new MarketScope(ScopeKind.DataCenter, dc);
+                if (force || !FetchedRecently(input, new HistoryPairKey(scope, itemId)))
+                {
+                    requests.Add(BuildRequest(input, itemId, scope, true));
+                }
+            }
+        }
+
+        return requests;
+    }
+
+    /// <summary>
+    /// True when the pair was fetched less than <see cref="BackfillSettings.HistoryRepeatAfter"/> before the plan's moment, or is stamped
+    /// at most <see cref="BackfillSettings.FutureStampTolerance"/> ahead of it. A stamp further ahead (a clock that ran fast) is not recent.
+    /// </summary>
+    private static bool FetchedRecently(BackfillPlanInput input, HistoryPairKey key) =>
+        input.LastFetchedAt is not null
+        && input.LastFetchedAt.TryGetValue(key, out var last)
+        && input.Now - last < BackfillSettings.HistoryRepeatAfter
+        && last - input.Now <= BackfillSettings.FutureStampTolerance;
+
+    /// <param name="input">The plain inputs.</param>
+    /// <param name="itemId">The item.</param>
+    /// <param name="scope">The data center or world asked.</param>
+    /// <param name="crossWorld">True for a reach data-center request: only those are capped at <see cref="BackfillSettings.MaxPastSalesDays"/> (the own-scope window is unchanged).</param>
+    private static HistoryRequest BuildRequest(BackfillPlanInput input, uint itemId, MarketScope scope, bool crossWorld)
     {
         var settings = input.Settings;
         var now = input.Now.ToUniversalTime();
         var todayStart = new DateTimeOffset(now.Date, TimeSpan.Zero);
         var elapsed = (int)Math.Ceiling((now - todayStart).TotalSeconds);
-        var fullSeconds = settings.HistoryDays * SecondsPerDay + elapsed;
+        var days = crossWorld ? Math.Min(settings.HistoryDays, BackfillSettings.MaxPastSalesDays) : settings.HistoryDays;
+        var fullSeconds = days * SecondsPerDay + elapsed;
 
         var key = new HistoryPairKey(scope, itemId);
         var within = fullSeconds;
-        var windowDays = settings.HistoryDays;
+        var windowDays = days;
         var incremental = false;
         if (input.LastFetchedAt is not null && input.LastFetchedAt.TryGetValue(key, out var last))
         {

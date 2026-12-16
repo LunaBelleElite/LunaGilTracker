@@ -48,4 +48,12 @@ public sealed record PriceAlertWorlds(IReadOnlyList<WorldRecord> Reach, IReadOnl
 /// <param name="PriceMissed">(Scope, item) pairs whose own price was not fetched and stored.</param>
 /// <param name="ListingsComplete">Items whose listings were fetched and stored for every data center in reach.</param>
 public sealed record PriceAlertSight(
-    IReadOnlyCollection<(MarketScope Scope, uint ItemId)> PriceMissed, IReadOnlyCollection<uint> ListingsComplete);
+    IReadOnlyCollection<(MarketScope Scope, uint ItemId)> PriceMissed, IReadOnlyCollection<uint> ListingsComplete)
+{
+    /// <summary>
+    /// Review fix 2026-12-15: true when the reach has no world outside the home region (the "My region" reach), so the aggregated region figure
+    /// already covers all of it and a world entry's "above target" does not wait for every data center's listings. False for "All data centers",
+    /// where only a check that saw every data center's listings can say the whole reach is above target.
+    /// </summary>
+    public bool RegionCoversReach { get; init; }
+}

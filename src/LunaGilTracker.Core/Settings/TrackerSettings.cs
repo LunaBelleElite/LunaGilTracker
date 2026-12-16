@@ -4,16 +4,6 @@ using LunaGilTracker.Core.Scope;
 
 namespace LunaGilTracker.Core.Settings;
 
-/// <summary>Which price figure a flag is judged against (design section 5).</summary>
-public enum JudgeBy
-{
-    /// <summary>The entry's own scope figure: world for a world entry, data center for a data-center entry.</summary>
-    OwnScope = 0,
-
-    /// <summary>The data-center figure, for a world entry.</summary>
-    DataCenter = 1,
-}
-
 /// <summary>
 /// The user's settings as a plain mutable object: public get/set, a parameterless constructor and
 /// primitive-typed members, so a JSON serialiser (such as the one behind the plugin configuration)
@@ -55,9 +45,6 @@ public sealed class TrackerSettings
     /// <summary>Whether passive capture records only watched items.</summary>
     public bool OnlyRecordWatched { get; set; }
 
-    /// <summary>Which figure flags are judged against.</summary>
-    public JudgeBy JudgeBy { get; set; } = JudgeBy.OwnScope;
-
     /// <summary>Scope kind the add box starts with for new entries.</summary>
     public ScopeKind DefaultScopeKind { get; set; } = ScopeKind.World;
 
@@ -82,10 +69,13 @@ public sealed class TrackerSettings
     /// <summary>UI state: whether the ledger window leaves the "~" off figures that sum several entries.</summary>
     public bool HideInferredMarkOnTotals { get; set; }
 
-    /// <summary>Whether every watch entry also tracks every world the character can reach (an entry's own choice wins).</summary>
+    /// <summary>IGNORED since 1.11.0.0 (every check prices every item across the chosen reach); still loaded and saved so older and newer builds read the same file.</summary>
     public bool TrackAcrossWorlds { get; set; }
 
-    /// <summary>Whether Check also fetches past sales from Universalis (still behind the first-use approval).</summary>
+    /// <summary>
+    /// Whether past sales download slowly from Universalis in the background after a check (a check itself sends no past-sales request).
+    /// The history window's Fetch past sales button works whatever this says.
+    /// </summary>
     public bool FetchPastSales { get; set; } = true;
 
     /// <summary>Full UTC days of past sales asked for on a first fetch (1 to 365).</summary>
@@ -132,6 +122,5 @@ public sealed class TrackerSettings
         CaptureCoalesce = TimeSpan.FromSeconds(CaptureCoalesceSeconds),
         CaptureReplace = TimeSpan.FromMinutes(CaptureReplaceMinutes),
         OnlyRecordWatched = OnlyRecordWatched,
-        JudgeBy = JudgeBy,
     };
 }

@@ -246,6 +246,9 @@ public static class AggregatedParser
             DataTimeIsStandIn = standIn,
             MinListingDataCenterWorldId = dcWorld,
             MinListingRegionWorldId = regionWorld,
+            // 2026-12-15 review fix: when each holder last uploaded, so a figure on another world is judged by that world's age.
+            MinListingDataCenterDataTime = ReadDataTime(item, dcWorld, false, out _),
+            MinListingRegionDataTime = ReadDataTime(item, regionWorld, false, out _),
         });
     }
 

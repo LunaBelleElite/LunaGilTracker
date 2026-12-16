@@ -121,7 +121,9 @@ public sealed class Plugin : IDalamudPlugin
         Func<IReadOnlySet<uint>?> watched = () => watch is null ? null : watch.Entries.Select(e => e.ItemId).ToHashSet();
 
         var query = store is null || watch is null ? null : Step("price query", () => new PriceQuery(store, () => watch.Entries, rules, _clock));
-        var client = http is null ? null : Step("universalis client", () => new UniversalisClient(http, new TaskDelay(), _clock));
+        // One delay for the client and the past-sales runner, so every wait comes from the same place.
+        var delay = new TaskDelay();
+        var client = http is null ? null : Step("universalis client", () => new UniversalisClient(http, delay, _clock));
         var backfillState = dir is null ? null : Step("backfill state store", () => new BackfillStateFileStore(dir, _clock, Log));
         var backfill = store is null || world is null || backfillState is null
             ? null
@@ -136,6 +138,7 @@ public sealed class Plugin : IDalamudPlugin
         var check = client is null || writer is null || index is null
             ? null
             : Step("check-in service", () => new CheckInService(client, writer, store, index, _clock, rules, HomeWorldId, backfill, asks));
+        var pastSales = check is null ? null : Step("past-sales runner", () => new PastSalesRunner(check, delay));
         var crossWorld = store is null ? null : Step("cross-world query", () => new CrossWorldQuery(store, (world, item) => check?.CoveredSince(world, item)));
         var crossWorldWindow = crossWorld is null || world is null
             ? null
@@ -181,7 +184,12 @@ public sealed class Plugin : IDalamudPlugin
         HistoryWindow? history = null;
         if (query is not null && names is not null)
         {
-            history = Step("history window", () => new HistoryWindow(query, names, _clock, Log, () => _config.Theme, crossWorld));
+            history = Step("history window", () => new HistoryWindow(
+                query, names, _clock, Log, () => _config.Theme, crossWorld, pastSales,
+                () => check?.SnapshotWorld(),
+                () => _main?.CheckInProgress ?? false,
+                () => world?.HomeWorldId is not null,
+                w => _main?.ResumePastSales(w)));
         }
 
         // OI-128 (2026-12-12): every character and retainer name the plugin sees is remembered, so the report can still replace it later.
@@ -220,7 +228,7 @@ public sealed class Plugin : IDalamudPlugin
         }
 
         _settingsWindow = Step("settings window", () => BuildSettingsWindow(
-            new SettingsTabs(_config.Settings, SaveConfig, () => _config.Ledger, v => _config.Ledger = v, Log, () => _config.Theme, WorldChoiceGetter(world, check),
+            new SettingsTabs(_config.Settings, SaveConfig, () => _config.Ledger, v => _config.Ledger = v, Log, () => _config.Theme,
                 () => _ledger?.EvidenceSummaries() ?? Array.Empty<RowEvidenceSummary>(), () => _ledger?.DiscoveryLineCount() ?? 0,
                 report is null ? null : report.Start, report is null ? null : () => report.Running, report is null ? null : () => report.Last,
                 alerts is null ? null : () => _ = alerts.TestAsync()),
@@ -251,7 +259,8 @@ public sealed class Plugin : IDalamudPlugin
                     crossWorldWindow is null ? null : (itemId, quality, title) => ShowCrossWorld(crossWorldWindow, itemId, quality, title),
                     () => _config.Theme,
                     crossWorld,
-                    alerts is null ? null : (entries, summary, startedAt) => _ = alerts.AfterCheckAsync(entries, summary, startedAt)));
+                    alerts is null ? null : (entries, summary, startedAt) => _ = alerts.AfterCheckAsync(entries, summary, startedAt),
+                    pastSales));
         }
 
         AddWindow("gil tracker window", _gilWindow);
@@ -707,13 +716,6 @@ public sealed class Plugin : IDalamudPlugin
     }
 
     // Reads every stored history once so the cache check knows each item's newest Universalis stamp. No network.
-    // The settings window's world list: the same inputs the add box uses, cached so the list reference only changes when they do. No request.
-    private static Func<IReadOnlyList<WorldChoice>> WorldChoiceGetter(IWorldInfo? world, CheckInService? check)
-    {
-        var cache = new WorldChoiceCache();
-        return () => world is null ? Array.Empty<WorldChoice>() : cache.Get(world.Worlds, check?.LastKnownDataCenters, world.HomeWorldId);
-    }
-
     /// <summary>Ids of reach worlds no data center in the last list a check saw contains; null while no list is known (nothing is greyed, nothing is fetched).</summary>
     private static IReadOnlySet<uint>? UnlistedWorldIds(CheckInService? check, IWorldInfo world, TravelReachKind reachKind)
     {

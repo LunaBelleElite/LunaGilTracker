@@ -50,4 +50,30 @@ public sealed record PriceSnapshot(
 
     /// <summary>Universalis only: the id of the world holding <see cref="MinListingRegion"/>; null when the service did not say.</summary>
     public uint? MinListingRegionWorldId { get; init; }
+
+    /// <summary>
+    /// Universalis only, since 1.11.0.0: the lowest unit price across the whole travel reach the user chose, worked out at check
+    /// time by <c>ReachLowest</c> and stored on the aggregated snapshot of a world scope. Null means "not worked out" (an older
+    /// snapshot, or a data-center or region scope), never 0; readers then fall back to <see cref="MinListingRegion"/>, then <see cref="MinListing"/>.
+    /// </summary>
+    public long? MinListingReach { get; init; }
+
+    /// <summary>Universalis only, since 1.11.0.0: the id of the world holding <see cref="MinListingReach"/>; null when unknown.</summary>
+    public uint? MinListingReachWorldId { get; init; }
+
+    /// <summary>
+    /// Universalis only, since 1.11.0.0 (2026-12-15 review fix): when the world holding <see cref="MinListingDataCenter"/> last uploaded,
+    /// read from the reply's <c>worldUploadTimes</c> by that world's id; null when the reply did not list it.
+    /// </summary>
+    public DateTimeOffset? MinListingDataCenterDataTime { get; init; }
+
+    /// <summary>Universalis only, since 1.11.0.0 (2026-12-15 review fix): when the world holding <see cref="MinListingRegion"/> last uploaded; null when unknown.</summary>
+    public DateTimeOffset? MinListingRegionDataTime { get; init; }
+
+    /// <summary>
+    /// Universalis only, since 1.11.0.0 (2026-12-15 review fix): the data time of the world holding <see cref="MinListingReach"/>, so the
+    /// row age and the stale rule judge the figure shown, not the home world's own upload. Null when unknown; readers then use
+    /// <see cref="DataTime"/>, then <see cref="CapturedAt"/>.
+    /// </summary>
+    public DateTimeOffset? MinListingReachDataTime { get; init; }
 }

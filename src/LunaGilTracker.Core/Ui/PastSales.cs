@@ -2,6 +2,7 @@ using LunaGilTracker.Core.Abstractions;
 using LunaGilTracker.Core.CrossWorld;
 using LunaGilTracker.Core.History;
 using LunaGilTracker.Core.Models;
+using LunaGilTracker.Core.Settings;
 
 namespace LunaGilTracker.Core.Ui;
 
@@ -118,7 +119,8 @@ public static class PastSales
         {
             Quality.Hq => "Only HQ sales are stored, and this entry watches NQ.",
             Quality.Nq => "Only NQ sales are stored, and this entry watches HQ.",
-            _ => "No past sales stored yet. Press Check prices with past sales on.",
+            // Superseded 2026-12-15 (1.11.0.0): was "No past sales stored yet. Press Check prices with past sales on." (a check no longer fetches past sales)
+            _ => "No past sales stored yet. Press " + BackfillSettingsUi.FetchPastSalesLabel + " at the top of this window.",
         };
     }
 

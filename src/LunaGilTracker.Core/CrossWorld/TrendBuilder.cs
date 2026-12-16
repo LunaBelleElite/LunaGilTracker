@@ -87,18 +87,24 @@ public static class TrendBuilder
     /// <param name="period">The period.</param>
     /// <param name="now">The current time.</param>
     /// <param name="zone">The zone for local labels.</param>
+    /// <param name="coveredFrom">The first day the world's downloaded past sales cover, or null for the whole period (1.11.0.0, OI-206).</param>
     /// <returns>The trend.</returns>
-    public static TrendResult Build(IReadOnlyList<SaleDayValue> series, TrendPeriod period, DateTimeOffset now, TimeZoneInfo zone) =>
-        BuildCore(new[] { series }, false, period, now, zone);
+    public static TrendResult Build(IReadOnlyList<SaleDayValue> series, TrendPeriod period, DateTimeOffset now, TimeZoneInfo zone, DateOnly? coveredFrom = null) =>
+        BuildCore(new[] { series }, false, period, now, zone, new[] { coveredFrom });
 
     /// <summary>Builds the combined trend of several worlds.</summary>
     /// <param name="worlds">Each world's days.</param>
     /// <param name="period">The period.</param>
     /// <param name="now">The current time.</param>
     /// <param name="zone">The zone for local labels.</param>
+    /// <param name="coveredFrom">
+    /// Each world's covered-from date, in the order of <paramref name="worlds"/> (null entries and a missing list mean the whole period; 1.11.0.0, OI-206).
+    /// </param>
     /// <returns>The trend.</returns>
-    public static TrendResult BuildCombined(IReadOnlyList<IReadOnlyList<SaleDayValue>> worlds, TrendPeriod period, DateTimeOffset now, TimeZoneInfo zone) =>
-        BuildCore(worlds, true, period, now, zone);
+    public static TrendResult BuildCombined(
+        IReadOnlyList<IReadOnlyList<SaleDayValue>> worlds, TrendPeriod period, DateTimeOffset now, TimeZoneInfo zone,
+        IReadOnlyList<DateOnly?>? coveredFrom = null) =>
+        BuildCore(worlds, true, period, now, zone, coveredFrom);
 
     /// <summary>The weighted median: the smallest value at which the running weight passes half of the total.</summary>
     /// <param name="items">Values with weights.</param>
@@ -135,8 +141,13 @@ public static class TrendBuilder
     /// <param name="series">The world's days.</param>
     /// <param name="period">The period.</param>
     /// <param name="now">The current time.</param>
+    /// <param name="coveredFrom">
+    /// Added 2026-12-15 (1.11.0.0, OI-206): the first day the world's downloaded past sales cover, or null for the old behaviour
+    /// (the whole period). Other worlds hold at most 30 days, so the rate then divides by the days from the later of the period start
+    /// and this date to yesterday (at least 1), and counts only the sales of those days. A date after yesterday reads as 0 over 1 day.
+    /// </param>
     /// <returns>Sales per day, or null.</returns>
-    public static double? SalesPerDay(IReadOnlyList<SaleDayValue> series, TrendPeriod period, DateTimeOffset now)
+    public static double? SalesPerDay(IReadOnlyList<SaleDayValue> series, TrendPeriod period, DateTimeOffset now, DateOnly? coveredFrom = null)
     {
         if (series.Count == 0)
         {
@@ -152,10 +163,20 @@ public static class TrendBuilder
         }
 
         var from = StartOf(period, today) ?? first;
+        if (coveredFrom is { } covered && covered > from)
+        {
+            from = covered;
+        }
+
         var days = to.DayNumber - from.DayNumber + 1;
         if (days <= 0)
         {
-            return null;
+            if (coveredFrom is null)
+            {
+                return null;
+            }
+
+            days = 1;
         }
 
         return series.Where(v => v.Day >= from && v.Day <= to).Sum(v => (long)v.Sales) / (double)days;
@@ -205,7 +226,7 @@ public static class TrendBuilder
     private static string Mark(string name, TrendDay d) =>
         string.Create(CultureInfo.InvariantCulture, $"{name}: {d.Median:N0} on {d.LocalLabel}{(d.IsPartial ? " (partial day)" : string.Empty)}.");
 
-    private static TrendResult BuildCore(IReadOnlyList<IReadOnlyList<SaleDayValue>> worlds, bool combined, TrendPeriod period, DateTimeOffset now, TimeZoneInfo zone)
+    private static TrendResult BuildCore(IReadOnlyList<IReadOnlyList<SaleDayValue>> worlds, bool combined, TrendPeriod period, DateTimeOffset now, TimeZoneInfo zone, IReadOnlyList<DateOnly?>? coveredFrom = null)
     {
         var today = TodayOf(now);
         var start = StartOf(period, today);
@@ -240,7 +261,7 @@ public static class TrendBuilder
             .OrderByDescending(d => d.Day)
             .ToList();
 
-        var rates = worlds.Select(w => SalesPerDay(w, period, now)).Where(r => r is not null).Select(r => r!.Value).ToArray();
+        var rates = worlds.Select((w, i) => SalesPerDay(w, period, now, coveredFrom is not null && i < coveredFrom.Count ? coveredFrom[i] : null)).Where(r => r is not null).Select(r => r!.Value).ToArray();
         double? salesPerDay = rates.Length == 0 ? null : rates.Sum();
         var note = combined ? CombinedMedianLabel : null;
 

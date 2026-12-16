@@ -11,7 +11,14 @@ public sealed record LatestPrice(
     long MinListing,
     SnapshotSource Source,
     DateTimeOffset CapturedAt,
-    DateTimeOffset? DataTime);
+    DateTimeOffset? DataTime)
+{
+    /// <summary>
+    /// Since 1.11.0.0, for an entry lookup of a world scope: the id of the world holding <see cref="MinListing"/> when that is the reach
+    /// (or older region) lowest; null when the figure is the scope's own price or the service did not name a holder.
+    /// </summary>
+    public uint? ReachWorldId { get; init; }
+}
 
 /// <summary>One UTC day's price figures for an item, for tables and IPC.</summary>
 /// <param name="Day">The UTC day.</param>

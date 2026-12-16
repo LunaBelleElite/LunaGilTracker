@@ -4,12 +4,18 @@ namespace LunaGilTracker.Core.Ui.Tips;
 public static class PriceTips
 {
     /// <summary>The Check prices button.</summary>
+    // 2026-12-15 (1.11.0.0): was "Looks up current prices for your list. Items checked in the last 15 minutes are skipped. You are asked first if it needs more requests than your limit."
     public const string CheckPrices =
-        "Looks up current prices for your list. Items checked in the last 15 minutes are skipped. You are asked first if it needs more requests than your limit.";
+        "Gets prices and the cheapest listings for your reach. Items checked in the last 15 minutes are skipped. Asks first if it needs more requests than your limit.";
 
     /// <summary>The Cancel button shown during a check.</summary>
+    // 2026-12-15 (1.11.0.0): was "Stops the check that is running. Items already checked keep their new prices."
     public const string Cancel =
-        "Stops the check that is running. Items already checked keep their new prices.";
+        "Stops the check now. Prices and listings already fetched are kept. The request in progress is dropped and the rest is not sent.";
+
+    /// <summary>The Stop past sales button beside the background past-sales line (1.11.0.0, new).</summary>
+    public const string StopPastSales =
+        "Stops the slow past-sales download. It starts again by itself after your next check, when Fetch past sales is on.";
 
     /// <summary>The Settings button.</summary>
     public const string Settings =
@@ -27,13 +33,11 @@ public static class PriceTips
     public const string Target =
         "Optional. A price per unit, in gil. The item is flagged when its lowest price drops to this or below.";
 
-    /// <summary>The world combo in the add area.</summary>
-    public const string World =
-        "The world whose prices you want to watch for this item.";
-
+    // Removed 2026-12-15 (1.11.0.0, with the add box's world combo): World, "The world whose prices you want to watch for this item."
     /// <summary>The Add button.</summary>
+    // 2026-12-15 (1.11.0.0): was "Adds the chosen item to your watch list with the quality, target and world shown."
     public const string Add =
-        "Adds the chosen item to your watch list with the quality, target and world shown.";
+        "Adds the chosen item to your watch list with the quality and target shown. It is priced across the chosen reach.";
 
     /// <summary>The selected-item line.</summary>
     public const string Selected =
@@ -52,8 +56,9 @@ public static class PriceTips
         "The price per unit, in gil, you want it to drop to. A dash means no target is set.";
 
     /// <summary>The Current lowest column header.</summary>
+    // 2026-12-15 (1.11.0.0): was "Cheapest price per item at the last check, or a dash. Says if seen in game. NQ/HQ rows show the cheaper one, skipping an old price if the other is recent."
     public const string HeaderCurrent =
-        "Cheapest price per item at the last check, or a dash. Says if seen in game. NQ/HQ rows show the cheaper one, skipping an old price if the other is recent.";
+        "Cheapest price per item in the chosen reach, and its world. Says if seen in game. NQ/HQ rows show the cheaper, skipping an old price if the other is recent.";
 
     /// <summary>The Typical column header.</summary>
     public const string HeaderTypical =
@@ -80,8 +85,9 @@ public static class PriceTips
         "Sales a day (not items), over the last 30 full days or the days downloaded. NQ/HQ adds both. A dash: no data, or not one world. Can read low if cut short.";
 
     /// <summary>The Check now row menu entry.</summary>
+    // 2026-12-15 (1.11.0.0): was "Checks only this item. Nothing is sent if it was checked in the last 15 minutes."
     public const string MenuCheckNow =
-        "Checks only this item. Nothing is sent if it was checked in the last 15 minutes.";
+        "Checks only this item across your reach. Nothing is sent if it was checked in the last 15 minutes.";
 
     /// <summary>The Edit target row menu entry.</summary>
     public const string MenuEditTarget =
@@ -95,25 +101,14 @@ public static class PriceTips
     public const string MenuOpenHistory =
         "Opens the stored price history for this item.";
 
-    /// <summary>The Across worlds submenu of the row menu (added 2026-12-12; it used to show the settings checkbox's tip).</summary>
-    public const string MenuAcrossWorlds =
-        "Choose whether this item also gets prices for other worlds, or follows the setting.";
+    // Removed 2026-12-15 (1.11.0.0, with the row menu's Across worlds submenu): MenuAcrossWorlds "Choose whether this item also gets prices
+    // for other worlds, or follows the setting.", MenuInherit "This item follows the across-worlds setting in the settings window.",
+    // MenuOn "Always include other worlds for this item, whatever the setting says.", MenuOff "Never include other worlds for this item, whatever the setting says."
 
-    /// <summary>The follow-the-global-setting entry in the across-worlds menu.</summary>
-    public const string MenuInherit =
-        "This item follows the across-worlds setting in the settings window.";
-
-    /// <summary>The across-worlds On entry.</summary>
-    public const string MenuOn =
-        "Always include other worlds for this item, whatever the setting says.";
-
-    /// <summary>The across-worlds Off entry.</summary>
-    public const string MenuOff =
-        "Never include other worlds for this item, whatever the setting says.";
-
-    /// <summary>The Show across worlds row menu entry.</summary>
+    // Superseded 2026-12-15 (1.11.0.0): was "Opens a table comparing this item on every world you can travel to." (68 characters).
+    /// <summary>The Show prices across worlds row menu entry.</summary>
     public const string MenuShowAcross =
-        "Opens a table comparing this item on every world you can travel to.";
+        "Opens a table of every world you can travel to: each world's lowest price, last sale, middle price and sales per day, plus a price trend.";
 
     /// <summary>The target box in the Edit target popup.</summary>
     public const string EditTargetInput =
@@ -144,8 +139,10 @@ public static class PriceTips
         "Shows the last 30 days of sales, plus today so far.";
 
     /// <summary>The 90 days trend period.</summary>
+    // Superseded 2026-12-15 (1.11.0.0): was "Shows the last 90 days of sales, plus today so far." (past sales are fetched for 30 days, so a new
+    // world holds at most 30 days; older days only exist once the plugin has kept them).
     public const string Period90 =
-        "Shows the last 90 days of sales, plus today so far.";
+        "Shows up to 90 days of sales, plus today so far. Other worlds start with 30 days; older days build up as you keep tracking.";
 
     /// <summary>The All time trend period.</summary>
     public const string PeriodAll =
@@ -165,27 +162,27 @@ public static class PriceTips
 
     /// <summary>The World column header of the across-worlds table.</summary>
     public const string CwHeaderWorld =
-        "A world you can travel to. Hover a name to see its data center. Dimmed rows have no usable data.";
+        "A world you can travel to. Hover a name to see its data center. Dimmed rows have no usable data. Click to sort.";
 
     /// <summary>The Lowest listing column header.</summary>
     public const string Lowest =
-        "The cheapest price per unit listed for sale on that world at your last check, in gil, and how long ago.";
+        "The cheapest price per unit listed for sale on that world at your last check, in gil, and how long ago. Click to sort.";
 
     /// <summary>The Last sale column header.</summary>
     public const string LastSale =
-        "The price per unit of the newest sale stored for that world, in gil, and when it happened in your time.";
+        "The price per unit of the newest sale stored for that world, in gil, and when it happened in your time. Click to sort.";
 
     /// <summary>The Median column header.</summary>
     public const string Median =
-        "The middle sale price over the chosen period, in gil, taken from each day's middle price.";
+        "The middle sale price over the chosen period, in gil, taken from each day's middle price. Click to sort.";
 
     /// <summary>The Sales/day column header.</summary>
     public const string SalesPerDay =
-        "The average number of sales each day over the chosen period, not counting today.";
+        "The average number of sales each day over the chosen period, not counting today. Click to sort.";
 
     /// <summary>The Coverage and data age column header.</summary>
     public const string Coverage =
-        "How far back that world's stored sales reach, and how old the data is.";
+        "How far back that world's stored sales reach, and how old the data is. Click to sort by data age, freshest first.";
 
     /// <summary>The Date column header of the days table.</summary>
     public const string DayDate =

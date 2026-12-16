@@ -1,6 +1,21 @@
 # Changelog
 
-## 1.10.0.3 - 2026-12-15
+## 1.11.0.0 - 2026-12-15
+
+- Changed: the price watch list now searches your whole chosen region on every check, not just your home world. **Current lowest** shows the cheapest price anywhere in it, with the world it is on, for example `1,399 (Leviathan)`. "Is it on sale", your target price, Typical and price alerts all use that price, and an alert names the world.
+- Changed: the two choices under the Add box decide how far a check looks. **My region** searches every world in your home region. **All data centers** also searches the other regions your Data Center Travel can reach. A short line under them says so.
+- Changed: because every check now looks at every world in that choice, it sends more requests than before (one listings request per data center for every 100 items). The "Send N requests" question shows the real number, and a check never sends more than that. The 15-minute wait for each item and the request limit are the same.
+- Changed: past sales no longer download during a check, so a check is quicker. After it, if **Fetch past sales** is on, they trickle in slowly in the background, one item at a time, with a pause between requests. A line under the check area shows how far along it is and has a **Stop past sales** button; pressing Check prices pauses the download and it starts again afterwards. At most 30 days are downloaded for each world.
+- Added: a **Fetch past sales** button in the history window downloads one item's past sales straight away, even if the setting is off.
+- Changed: **Show across worlds...** is now **Show prices across worlds...** and the window is called **Prices Across Worlds**. It fills in after any check, with no setting to turn on first, and you can click a column heading to sort the worlds (click again to reverse). Sales per day now counts only the days that were actually downloaded.
+- Changed: the data age shown for a price, and the "is it old" check, now use the world that actually has the cheap listing. A price alert for a "My region" item can come again even when a check could not get every listing.
+- Changed: clearer wording on the Check prices button, its prompts and the Cancel messages, and the first choice under Add now reads **My region**.
+- Removed: the world box next to Add (an item is now always added on your home world and priced across your whole choice), the **Compare prices using** setting, the **Default world** setting, the **Track prices across worlds** checkbox, and the **Across worlds** choice in a row's right-click menu. Your old settings and watch list load as before; the removed choices are simply ignored.
+- Other programs asking for an item's latest price through the plugin still get the home world's own price, as before.
+- Fixed: pressing Check prices while past sales are downloading now stops them straight away, even right after pressing a history window's Fetch past sales. If you answer the "Send N requests" question with Cancel, the paused download carries on by itself.
+- Fixed: the history window's Fetch past sales keeps working from the data-center list the plugin already has when the market data service refuses a fresh one. The empty Past sales tab now tells you to press Fetch past sales, and the setting's tip no longer says the button always works (it is greyed out until your home world is known and while a check runs).
+- Fixed: a damaged "last fetched" time far in the future can no longer keep an item from ever downloading again.
+- Fixed: if the saved list of data centers is old and refreshing it fails, a check now still searches every data center in your reach using the saved list, instead of skipping the other data centers.
 
 - Fixed: the text on the selected tab is now readable in the settings window, the ledger window and the history window, whatever theme you use. It can take one frame to catch up right after you click a tab.
 - Changed: in Settings, the Appearance tab now sits before Diagnostic report.

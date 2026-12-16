@@ -15,13 +15,15 @@ public static class DaySeries
     /// <param name="snapshots">Snapshots; only the given quality with a listing price count.</param>
     /// <param name="rollups">Stored day lines; only snapshot-kind rollups of the given quality count.</param>
     /// <param name="quality">The quality to build.</param>
-    /// <param name="useDataCenterFigure">
-    /// True to build from the data-center minimum (<see cref="PriceSnapshot.MinListingDataCenter"/>), falling back per snapshot to the
-    /// own-scope minimum where a snapshot has none; false (the default) builds from the own-scope minimum. Stored rollups carry only
-    /// the own-scope median, so they are used as they are in both modes.
+    /// <param name="useReachFigure">
+    /// True (since 1.11.0.0, for a world entry) to build from the reach lowest (<see cref="PriceSnapshot.MinListingReach"/>), falling back
+    /// per snapshot to the region figure, then the own-scope minimum, where a snapshot has none; a data-center or region snapshot
+    /// reads its own scope's minimum either way. False (the default) builds from the own-scope minimum. Stored rollups carry only
+    /// the own-scope median, so they are used as they are in both modes. In this mode in-game (<see cref="SnapshotSource.InGameOfferings"/>)
+    /// snapshots are left out: their price is the world's own, a different figure from the reach lowest.
     /// </param>
     /// <returns>One value per UTC day, oldest first. If a day has both snapshots and a rollup, the snapshots win.</returns>
-    public static IReadOnlyList<DayValue> Build(IEnumerable<PriceSnapshot> snapshots, IEnumerable<DayRollup> rollups, Quality quality, bool useDataCenterFigure = false)
+    public static IReadOnlyList<DayValue> Build(IEnumerable<PriceSnapshot> snapshots, IEnumerable<DayRollup> rollups, Quality quality, bool useReachFigure = false)
     {
         var byDay = new SortedDictionary<DateOnly, DayValue>();
 
@@ -33,8 +35,12 @@ public static class DaySeries
             }
         }
 
+        // Review fix 2026-12-15: an in-game capture's price is the home world's own market-board price, never the reach figure, so
+        // in the reach series it would blend two different figures into one day's median (and inflate Typical). It still counts for
+        // Standing and Current; it only stays out of this series.
         var full = snapshots
-            .Select(s => (Snap: s, Price: useDataCenterFigure ? s.MinListingDataCenter ?? s.MinListing : s.MinListing))
+            .Where(s => !useReachFigure || s.Source != SnapshotSource.InGameOfferings)
+            .Select(s => (Snap: s, Price: useReachFigure ? ReachLowest.DayPrice(s) : s.MinListing))
             .Where(x => x.Snap.Key.Quality == quality && x.Price is not null)
             .GroupBy(x => DateOnly.FromDateTime(x.Snap.CapturedAt.UtcDateTime));
         foreach (var g in full)

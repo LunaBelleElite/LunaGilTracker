@@ -34,12 +34,15 @@ days of history. A row that watches both NQ and HQ shows the cheaper one and say
 Prices are only fetched when you ask. An item you just checked is skipped for 15
 minutes, on every world, so pressing twice costs nothing. A failed try counts too.
 If the service is busy, one check retries a few times before it gives up.
-A check needing more than 25 requests asks you first. It also fetches past market
-sales, which you can turn off.
+A check needing more than 25 requests asks you first. Past market sales are no longer
+part of a check: after it, if **Fetch past sales** is on (you can turn it off), they download
+slowly in the background, one item at a time, and a **Stop past sales** button halts it.
+Pressing Check prices pauses that download and it carries on afterwards.
 
 For an item that watches one world, the list shows the last sale and, with past
 sales on, the sales per day. Right-click it and choose **Open history** to see a graph and table of what it
-sold for. You can compare an item across the worlds you can travel to, and looking
+sold for; a **Fetch past sales** button there downloads that one item's sales straight away. **Show prices across
+worlds...** compares an item across the worlds you can travel to (every check already searches them all; click a heading to sort), and looking
 one up on the in-game market board saves its prices too.
 
 ## Hear about it when your price turns up

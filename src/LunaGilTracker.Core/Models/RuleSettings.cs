@@ -35,7 +35,4 @@ public sealed record RuleSettings
 
     /// <summary>Whether passive capture records only watched items.</summary>
     public bool OnlyRecordWatched { get; init; }
-
-    /// <summary>Which figure flags are judged against: the entry's own scope figure (default) or the data-center figure.</summary>
-    public Settings.JudgeBy JudgeBy { get; init; } = Settings.JudgeBy.OwnScope;
 }
