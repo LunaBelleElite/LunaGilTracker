@@ -1,5 +1,6 @@
 using System.Globalization;
 using LunaGilTracker.Core.Ui.Tips;
+using LunaPluginsLibrary.Tables;
 
 namespace LunaGilTracker.Core.Ledger.Views;
 
@@ -226,5 +227,52 @@ public static class EntriesColumns
         }
 
         return (null, false);
+    }
+
+    /// <summary>
+    /// The table index of a saved sort column name (the EntryColumn value), or -1 for none: an empty, unknown or differently
+    /// cased name, or a hidden column. Old settings files keep their meaning because the names are the enum names.
+    /// </summary>
+    /// <param name="name">The saved column name.</param>
+    /// <param name="hidden">The hidden columns.</param>
+    /// <returns>The column index, or -1.</returns>
+    public static int SortIndex(string? name, IReadOnlySet<EntryColumn> hidden)
+    {
+        var (column, _) = SavedSort(name, false, hidden);
+        return column is { } found ? (int)found : -1;
+    }
+
+    /// <summary>The name to save for a column index; empty for an index that is not a column.</summary>
+    /// <param name="index">The table column index.</param>
+    /// <returns>The enum name, or an empty string.</returns>
+    public static string SortName(int index) =>
+        Enum.IsDefined(typeof(EntryColumn), index) ? ((EntryColumn)index).ToString() : string.Empty;
+
+    /// <summary>The sort levels a saved choice starts the table with: one level, or none (the natural order).</summary>
+    /// <param name="name">The saved column name.</param>
+    /// <param name="descending">The saved direction.</param>
+    /// <param name="hidden">The hidden columns.</param>
+    /// <returns>The levels.</returns>
+    public static TableSortLevels SavedLevels(string? name, bool descending, IReadOnlySet<EntryColumn> hidden) =>
+        SortIndex(name, hidden) is var index and >= 0 ? TableSortLevels.FromLegacy(new TableSortChoice(index, descending)) : TableSortLevels.Empty;
+
+    /// <summary>The column name and direction to save for the table's sort; an empty name and false for the natural order.</summary>
+    /// <param name="levels">The table's sort levels.</param>
+    /// <returns>The name and direction.</returns>
+    public static (string Name, bool Descending) SavedFromLevels(TableSortLevels levels) =>
+        levels.Primary is { } first && SortName(first.Column).Length > 0 ? (SortName(first.Column), first.Descending) : (string.Empty, false);
+
+    /// <summary>The hidden columns the table's hidden flags mean (one flag per column). A set that would hide every column shows the number.</summary>
+    /// <param name="flags">One flag per column, true when hidden.</param>
+    /// <returns>The hidden columns.</returns>
+    public static HashSet<EntryColumn> FromFlags(IReadOnlyList<bool> flags)
+    {
+        var hidden = Hideable.Where(c => (int)c < flags.Count && flags[(int)c]).ToHashSet();
+        if (hidden.Count == Hideable.Count)
+        {
+            hidden.Remove(EntryColumn.Number);
+        }
+
+        return hidden;
     }
 }

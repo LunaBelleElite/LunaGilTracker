@@ -15,6 +15,7 @@ using LunaGilTracker.Core.Theme;
 using LunaGilTracker.Core.Ui;
 using LunaGilTracker.Core.Ui.Tips;
 using LunaGilTracker.Windows.Theme;
+using LunaPluginsLibrary.Tables;
 using LunaPluginsLibrary.Ui;
 
 namespace LunaGilTracker.Windows;
@@ -48,6 +49,7 @@ public sealed class LedgerEntryEditor : Window
     private LedgerEntry? _entry;
     private int? _formRevision;
     private IReadOnlyList<LedgerEntry> _history = Array.Empty<LedgerEntry>();
+    private SortableTable<LedgerEntry>? _historyTable;
     private bool _readOnly;
     private string _idLine = string.Empty;
     private LedgerKind _kind;
@@ -739,63 +741,59 @@ public sealed class LedgerEntryEditor : Window
             return;
         }
 
-        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
-        // The height left in the window, with a floor so a tall form above cannot squash the table; the window then scrolls.
-        var size = new Vector2(0f, Math.Max(ImGui.GetContentRegionAvail().Y, 120f * ImGuiHelpers.GlobalScale));
-        if (!ImGui.BeginTable("lgt-entry-history", 6, flags, size))
+        // 1.13.0.0: the library's sortable table. The history list is a new object each time an entry is opened, so the rows re-sort then.
+        _historyTable ??= MakeHistoryTable();
+        _historyTable.Draw(_history, DrawHistoryRow);
+    }
+
+    private static string SortTip(string columnTip) => columnTip + " " + LedgerTips.HeaderSortHint;
+
+    // Natural order is oldest first (the unsorted order); a third click on a header returns to it.
+    private SortableTable<LedgerEntry> MakeHistoryTable() => new(
+        "lgt-entry-history",
+        new[]
         {
-            return;
+            new TableColumn<LedgerEntry>("Rev", r => r.Revision, SortTip(DialogTips.EditorColRev)),
+            new TableColumn<LedgerEntry>("Written", r => r.RecordedAt, SortTip(DialogTips.EditorColWritten)),
+            new TableColumn<LedgerEntry>("State", HistoryStateText, SortTip(DialogTips.EditorColState)),
+            new TableColumn<LedgerEntry>("Gil", r => r.GilDelta, SortTip(DialogTips.EditorColGil), preferDescending: true),
+            new TableColumn<LedgerEntry>("Written by", HistoryWrittenByText, SortTip(DialogTips.EditorColWrittenBy)),
+            new TableColumn<LedgerEntry>("Reason", r => string.IsNullOrEmpty(r.Reason) ? null : r.Reason, SortTip(DialogTips.EditorColReason)),
+        },
+        options: new SortableTableOptions<LedgerEntry>
+        {
+            TableFlags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
+                | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY,
+            // The height left in the window, with a floor so a tall form above cannot squash the table; the window then scrolls.
+            OuterSizeProvider = () => new Vector2(0f, Math.Max(ImGui.GetContentRegionAvail().Y, 120f * ImGuiHelpers.GlobalScale)),
+            FreezeRows = 1,
+            AllowUnsorted = true,
+        });
+
+    private string HistoryStateText(LedgerEntry r) =>
+        r.Deleted ? "deleted" : LedgerWindowText.ItemText(_names, r) + " x" + r.Quantity.ToString(CultureInfo.InvariantCulture);
+
+    private static string HistoryWrittenByText(LedgerEntry r) =>
+        LedgerWindowText.Source(r.Source) + (r.Confidence == Confidence.Inferred ? " " + LedgerWindowText.InferredMarker : string.Empty);
+
+    private void DrawHistoryRow(LedgerEntry r)
+    {
+        ImGui.TableSetColumnIndex(0);
+        ImGui.TextUnformatted(r.Revision.ToString(CultureInfo.InvariantCulture));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(LedgerWindowText.LocalTime(r.RecordedAt));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(HistoryStateText(r));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(LedgerWindowText.SignedGil(r.GilDelta));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(HistoryWrittenByText(r));
+        if (r.Confidence == Confidence.Inferred)
+        {
+            Tip.Last(LedgerTips.InferredEntry);
         }
 
-        try
-        {
-            ImGui.TableSetupScrollFreeze(0, 1);
-            var headers = new[] { "Rev", "Written", "State", "Gil", "Written by", "Reason" };
-            var headerTips = new[]
-            {
-                DialogTips.EditorColRev, DialogTips.EditorColWritten, DialogTips.EditorColState,
-                DialogTips.EditorColGil, DialogTips.EditorColWrittenBy, DialogTips.EditorColReason,
-            };
-            foreach (var h in headers)
-            {
-                ImGui.TableSetupColumn(h);
-            }
-
-            // The same as TableHeadersRow, drawn cell by cell so each header item can carry a tooltip.
-            ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
-            for (var i = 0; i < headers.Length; i++)
-            {
-                ImGui.TableSetColumnIndex(i);
-                ImGui.TableHeader(headers[i]);
-                Tip.Last(headerTips[i]);
-            }
-
-            foreach (var r in _history)
-            {
-                ImGui.TableNextRow();
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(r.Revision.ToString(CultureInfo.InvariantCulture));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(LedgerWindowText.LocalTime(r.RecordedAt));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(r.Deleted ? "deleted" : LedgerWindowText.ItemText(_names, r) + " x" + r.Quantity.ToString(CultureInfo.InvariantCulture));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(LedgerWindowText.SignedGil(r.GilDelta));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(LedgerWindowText.Source(r.Source) + (r.Confidence == Confidence.Inferred ? " " + LedgerWindowText.InferredMarker : string.Empty));
-                if (r.Confidence == Confidence.Inferred)
-                {
-                    Tip.Last(LedgerTips.InferredEntry);
-                }
-
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(r.Reason ?? string.Empty);
-            }
-        }
-        finally
-        {
-            ImGui.EndTable();
-        }
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(r.Reason ?? string.Empty);
     }
 }

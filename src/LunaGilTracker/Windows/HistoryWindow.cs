@@ -13,6 +13,7 @@ using LunaGilTracker.Core.Ui;
 using LunaGilTracker.Core.Ui.Tips;
 using LunaGilTracker.Core.Ui.Windows;
 using LunaGilTracker.Windows.Theme;
+using LunaPluginsLibrary.Tables;
 using LunaPluginsLibrary.Ui;
 
 namespace LunaGilTracker.Windows;
@@ -37,8 +38,8 @@ public sealed class HistoryWindow : Window
     private readonly Func<IReadOnlyList<WorldRecord>>? _reach;
     private PastSalesMetric _metric = PastSalesMetric.Lowest;
 
-    // 1.12.1.0: the table's sort. Not saved; each window opens on the default order.
-    private PastSalesSort _sort = PastSalesSort.Default;
+    // 1.13.0.0: the history table (library sortable table, made once). Its sort is not saved; each window opens on the natural order.
+    private SortableTable<SaleDayValue>? _pastTable;
     private volatile bool _salesFailureLogged;
     private readonly IItemNames _names;
     private readonly IClock _clock;
@@ -429,67 +430,53 @@ public sealed class HistoryWindow : Window
             SaleTrendGraph.Draw(quality, series, PastDays, today, new System.Numerics.Vector2(width, 170 * scale), theme, _metric);
         }
 
-        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.ScrollY
-            | ImGuiTableFlags.Resizable;
+        // 1.13.0.0: the library's sortable table replaces the hand-drawn arrows. The unsorted order (newest day first, NQ before HQ) is the
+        // natural order: the first click on a header sorts biggest/latest first, the second reverses, the third returns to it. Not saved.
         // The table keeps a usable height under the graphs; in a short window the window itself scrolls.
-        var height = Math.Max(ImGui.GetContentRegionAvail().Y, 150 * scale);
-        if (!ImGui.BeginTable("lgt-past-sales", 7, flags, new System.Numerics.Vector2(0, height)))
-        {
-            return;
-        }
+        _pastTable ??= MakePastTable();
+        _pastTable.Draw(rows, d => DrawPastRow(d, today));
+    }
 
-        try
-        {
-            var names = new[] { LedgerWindowText.HistoryDateHeader, "Quality", "Low", "Median", "High", "Sales", "Units" };
-            var tips = new[]
+    private SortableTable<SaleDayValue> MakePastTable()
+    {
+        static string WithHint(string columnTip) => columnTip + "\n\n" + DialogTips.PastColSortHint;
+        return new SortableTable<SaleDayValue>(
+            "lgt-past-sales",
+            new[]
             {
-                DialogTips.PastColDate, DialogTips.PastColQuality, DialogTips.PastColLow, DialogTips.PastColMedian,
-                DialogTips.PastColHigh, DialogTips.PastColSales, DialogTips.PastColUnits,
-            };
-            foreach (var name in names)
+                new TableColumn<SaleDayValue>(LedgerWindowText.HistoryDateHeader, d => d.Day.DayNumber, WithHint(DialogTips.PastColDate), preferDescending: true),
+                new TableColumn<SaleDayValue>("Quality", d => d.Quality == Quality.Hq ? 1 : 0, WithHint(DialogTips.PastColQuality), preferDescending: true),
+                new TableColumn<SaleDayValue>("Low", d => d.Low, WithHint(DialogTips.PastColLow), preferDescending: true),
+                new TableColumn<SaleDayValue>("Median", d => d.Median, WithHint(DialogTips.PastColMedian), preferDescending: true),
+                new TableColumn<SaleDayValue>("High", d => d.High, WithHint(DialogTips.PastColHigh), preferDescending: true),
+                new TableColumn<SaleDayValue>("Sales", d => d.Sales, WithHint(DialogTips.PastColSales), preferDescending: true),
+                new TableColumn<SaleDayValue>("Units", d => d.Units, WithHint(DialogTips.PastColUnits), preferDescending: true),
+            },
+            options: new SortableTableOptions<SaleDayValue>
             {
-                ImGui.TableSetupColumn(name);
-            }
+                TableFlags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable,
+                OuterSizeProvider = () => new System.Numerics.Vector2(0, Math.Max(ImGui.GetContentRegionAvail().Y, 150 * ImGuiHelpers.GlobalScale)),
+                FreezeRows = 1,
+                AllowUnsorted = true,
+            });
+    }
 
-            ImGui.TableSetupScrollFreeze(0, 1);
-            ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
-            for (var i = 0; i < names.Length; i++)
-            {
-                ImGui.TableSetColumnIndex(i);
-                var column = (PastSalesColumn)i;
-                var arrow = _sort.Column == column ? (_sort.Descending ? " v" : " ^") : string.Empty;
-                ImGui.TableHeader(names[i] + arrow);
-                if (ImGui.IsItemClicked())
-                {
-                    _sort = _sort.Click(column);
-                }
-
-                Tip.Last(tips[i] + "\n\n" + DialogTips.PastColSortHint);
-            }
-
-            foreach (var d in _sort.Apply(rows))
-            {
-                ImGui.TableNextRow();
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(SaleTrendChart.DateText(d.Day, today));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(d.Quality == Quality.Hq ? "HQ" : "NQ");
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(UiText.GilText(d.Low));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(UiText.GilText(d.Median));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(UiText.GilText(d.High));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(d.Sales.ToString(CultureInfo.InvariantCulture));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(d.Units.ToString(CultureInfo.InvariantCulture));
-            }
-        }
-        finally
-        {
-            ImGui.EndTable();
-        }
+    private static void DrawPastRow(SaleDayValue d, DateOnly today)
+    {
+        ImGui.TableSetColumnIndex(0);
+        ImGui.TextUnformatted(SaleTrendChart.DateText(d.Day, today));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(d.Quality == Quality.Hq ? "HQ" : "NQ");
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(UiText.GilText(d.Low));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(UiText.GilText(d.Median));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(UiText.GilText(d.High));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(d.Sales.ToString(CultureInfo.InvariantCulture));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(d.Units.ToString(CultureInfo.InvariantCulture));
     }
 
     // The "Show" box above the graphs (1.12.0.0): which price of each day the dots and line plot. Not saved; each window opens on Lowest.

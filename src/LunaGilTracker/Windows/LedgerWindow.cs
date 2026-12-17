@@ -21,6 +21,7 @@ using LunaGilTracker.Core.Ui;
 using LunaGilTracker.Core.Ui.Tips;
 using LunaGilTracker.Core.Ui.Windows;
 using LunaGilTracker.Windows.Theme;
+using LunaPluginsLibrary.Tables;
 using LunaPluginsLibrary.Ui;
 
 namespace LunaGilTracker.Windows;
@@ -397,61 +398,8 @@ public sealed class LedgerWindow : Window
     private static readonly Vector4 WarnColor = new(1f, 0.75f, 0.3f, 1f);
     private static readonly Vector4 InferredColor = new(0.55f, 0.75f, 1f, 1f);
 
-    // Column header tooltips, one per column in column order; null for a column with no visible header.
-    private static readonly string?[] EntryHeaderTips =
-    {
-        LedgerTips.ColEntryTime, LedgerTips.ColEntryInferred, LedgerTips.ColEntryWhat, LedgerTips.ColEntryItem,
-        LedgerTips.ColEntryQty, LedgerTips.ColEntryUnitPrice, LedgerTips.ColEntryTax, LedgerTips.ColEntryGil,
-        LedgerTips.ColEntryVenue, LedgerTips.ColEntryMarket, LedgerTips.ColEntryNotes, LedgerTips.ColActions,
-    };
-
-    private static readonly string?[] ItemHeaderTips =
-    {
-        LedgerTips.ColItemItem, LedgerTips.ColItemQuality, LedgerTips.ColItemBought, LedgerTips.ColItemSpent,
-        LedgerTips.ColItemSold, LedgerTips.ColItemMade, LedgerTips.ColItemCrafted, LedgerTips.ColItemAvgBuy,
-        LedgerTips.ColItemAvgSale, LedgerTips.ColItemProfit, LedgerTips.ColItemVsMarket, LedgerTips.ColItemNoGil,
-        LedgerTips.ItemCrafted, LedgerTips.ItemCrafted,
-    };
-
-    private static readonly string?[] CraftedHeaderTips =
-    {
-        LedgerTips.ColCraftedItem, LedgerTips.ColCraftedQuality, LedgerTips.ColCraftedUnits, LedgerTips.ColCraftedRevenue,
-        LedgerTips.ColCraftedMaterialCost, LedgerTips.ColCraftedGilProfit, LedgerTips.ColCraftedGilMargin,
-        LedgerTips.ColCraftedValueMaterialCost, LedgerTips.ColCraftedValueProfit, LedgerTips.ColCraftedValueMargin,
-        LedgerTips.ColCraftedProfitPerUnit,
-    };
-
-    private static readonly string?[] CraftHeaderTips =
-    {
-        LedgerTips.ColCraftTime, LedgerTips.ColCraftMade, LedgerTips.ColCraftMaterials, LedgerTips.ColCraftMaterialCost,
-        LedgerTips.ColCraftCostPerUnit, LedgerTips.ColCraftAvgSale, LedgerTips.ColCraftMargin, LedgerTips.ColCraftMarketMargin,
-    };
-
-    private static readonly string?[] ProductHeaderTips =
-    {
-        LedgerTips.ColProductProduct, LedgerTips.ColProductQuality, LedgerTips.ColProductUnits,
-        LedgerTips.ColProductTotalCost, LedgerTips.ColProductCostPerUnit,
-    };
-
-    private static readonly string?[] DayHeaderTips =
-    {
-        LedgerTips.ColDayDay, LedgerTips.ColDaySpent, LedgerTips.ColDayMade, LedgerTips.ColDayNet,
-        LedgerTips.ColDayOtherGil, LedgerTips.ColDayEntries, LedgerTips.ColDayInferred, LedgerTips.ColDayNoGil,
-    };
-
-    private static readonly string?[] RetainerHeaderTips =
-    {
-        RetainerTips.ColRetainer, RetainerTips.ColGil, RetainerTips.ColListings + "\n" + RetainerTips.SalesPriceCheck, RetainerTips.ColLastSeen,
-    };
-
     // The Entries tab's columns are the EntryColumn values, in order.
     private static readonly EntryColumn[] EntryColumnOrder = Enum.GetValues<EntryColumn>();
-    private static readonly string?[] AllHeaderTips = EntryColumnOrder.Select(c => (string?)EntriesColumns.HeaderTip(c)).ToArray();
-
-    private static readonly string?[] RewardHeaderTips =
-    {
-        LedgerTips.ColRewardGroup, LedgerTips.ColEntryTime, LedgerTips.ColEntryGil, LedgerTips.ColRewardMessage, LedgerTips.ColActions,
-    };
 
     // Shown for a crafted-profit totals line only when LedgerWindowText gives that line no tooltip of its own.
     private static readonly string?[] TotalsFallbackTips =
@@ -482,14 +430,9 @@ public sealed class LedgerWindow : Window
     private readonly TrackerSettings? _settings;
     private readonly Action? _saveSettings;
     private HashSet<EntryColumn> _hiddenColumns;
-    private EntryColumn? _entrySort;
+    // The Entries sort as saved: an EntryColumn name, or empty for the normal order.
+    private string _entrySortName = string.Empty;
     private bool _entrySortDescending;
-    // The saved choices are pushed into ImGui's own table state before it is read back.
-    private bool _pushColumns = true;
-    private bool _pushSort = true;
-    private IReadOnlyList<AllLine>? _sortedFrom;
-    private IReadOnlyList<AllLine> _sortedLines = Array.Empty<AllLine>();
-    private (EntryColumn? Column, bool Descending) _sortedBy;
     private Guid? _selectedEntry;
     private bool _dirty = true;
     private DateTimeOffset _lastRefresh = DateTimeOffset.MinValue;
@@ -506,6 +449,21 @@ public sealed class LedgerWindow : Window
     private ForgetRequest? _forget;
     private bool _openForget;
     private IDisposable? _style;
+
+    // The sortable tables, each made once (1.13.0.0). The rows come from the snapshot, whose lists stay the same objects until the next rebuild.
+    private readonly SortableTable<EntryRow> _otherTable;
+    private readonly SortableTable<ItemRow> _itemsTable;
+    private readonly SortableTable<CraftedItemRow> _craftedTable;
+    private readonly SortableTable<CraftSessionRow> _craftsTable;
+    private readonly SortableTable<CraftProductRow> _productsTable;
+    private readonly SortableTable<DayRow> _daysTable;
+    private readonly SortableTable<RetainerLine> _retainersTable;
+    private readonly SortableTable<AllLine> _entriesTable;
+    // 2026-12-16 (1.13.0.0): ImGui keeps its own copy of the sort, which the table can adopt on its first frame. _entriesDrew is set by the
+    // table's footer callback (it runs only when the table really began); _entriesSortChecked makes the saved-sort re-push happen once.
+    private bool _entriesDrew;
+    private bool _entriesSortChecked;
+    private readonly SortableTable<RewardItem> _rewardsTable;
 
     /// <summary>Creates the window, closed.</summary>
     /// <param name="store">The ledger store, read only here.</param>
@@ -543,8 +501,8 @@ public sealed class LedgerWindow : Window
         _saveSettings = saveSettings;
         _hideTotalMark = settings?.HideInferredMarkOnTotals ?? false;
         _hiddenColumns = EntriesColumns.Hidden(settings?.EntriesHiddenColumns);
-        (_entrySort, _entrySortDescending) =
-            EntriesColumns.SavedSort(settings?.EntriesSortColumn, settings?.EntriesSortDescending ?? false, _hiddenColumns);
+        (_entrySortName, _entrySortDescending) = EntriesColumns.SavedFromLevels(
+            EntriesColumns.SavedLevels(settings?.EntriesSortColumn, settings?.EntriesSortDescending ?? false, _hiddenColumns));
         _store = store;
         _characters = new TimedValue<IReadOnlyList<CharacterKey>>(TimeSpan.FromSeconds(CharacterListSeconds), () => _store.Characters());
         _marketFactory = market;
@@ -564,6 +522,16 @@ public sealed class LedgerWindow : Window
         {
             _syncDialog.Changed += MarkDirty;
         }
+
+        _otherTable = BuildOtherTable();
+        _itemsTable = BuildItemsTable();
+        _craftedTable = BuildCraftedTable();
+        _craftsTable = BuildCraftsTable();
+        _productsTable = BuildProductsTable();
+        _daysTable = BuildDaysTable();
+        _retainersTable = BuildRetainersTable();
+        _entriesTable = BuildEntriesTable();
+        _rewardsTable = BuildRewardsTable();
 
         Size = new Vector2(980, 560);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -658,26 +626,6 @@ public sealed class LedgerWindow : Window
         finally
         {
             ImGui.EndTabBar();
-        }
-    }
-
-    /// <summary>
-    /// Draws the table's header row the way TableHeadersRow does, one header cell per column, and gives each cell its
-    /// tooltip. Works with resizable tables because each header cell is a real item that can be hovered.
-    /// </summary>
-    private static void DrawHeaders(string?[] tips)
-    {
-        ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
-        for (var i = 0; i < tips.Length; i++)
-        {
-            // False for a hidden or scrolled-out column: its header would not be drawn, and its tip would land on the one before.
-            if (!ImGui.TableSetColumnIndex(i))
-            {
-                continue;
-            }
-
-            ImGui.TableHeader(ImGui.TableGetColumnName(i));
-            Tip.Last(tips[i]);
         }
     }
 
@@ -1109,7 +1057,9 @@ public sealed class LedgerWindow : Window
         var lines = view.Rows.Select(r => new RewardLine(
             r, LedgerWindowText.LocalTime(r.Entry.At), RewardGroups.Name(r.Group),
             LedgerWindowText.SignedGil(r.Entry.GilDelta), LedgerWindowText.MessageText(r.Entry.LogMessageId))).ToArray();
-        return new RewardList(lines, view);
+        // The table's rows: the lines only, in their natural order, each carrying its group's subtotal. The subtotal rows are added when it sorts.
+        var items = lines.Select(l => new RewardItem(l.Row.Group, l, view.Groups.First(g => g.Group == l.Row.Group))).ToArray();
+        return new RewardList(lines, view, items);
     }
 
     // One read per rebuild. A failing source gives an empty list, so the tab never takes the rest of the window down.
@@ -1147,15 +1097,64 @@ public sealed class LedgerWindow : Window
         return string.Empty;
     }
 
-    private EntryRow RowOf(LedgerEntry e, MarketScope scope, MarketLookup lookup) =>
-        new(e, LedgerWindowText.ItemText(_names, e), MarketTextOf(e, scope, lookup, out _), LedgerWindowText.Notes(e));
+    private EntryRow RowOf(LedgerEntry e, MarketScope scope, MarketLookup lookup)
+    {
+        var market = MarketTextOf(e, scope, lookup, out var median);
+        return new EntryRow(e, LedgerWindowText.ItemText(_names, e), market, LedgerWindowText.Notes(e), EntryWhat(e), median);
+    }
+
+    // The What column's text: the kind, "(deleted)" when it is, and the label when there is one.
+    private static string EntryWhat(LedgerEntry e)
+    {
+        var what = LedgerWindowText.Kind(e.Kind) + (e.Deleted ? " (deleted)" : string.Empty);
+        return EntryKindRules.WhatSuffix(e, LedgerWindowText.Label) is { } suffix ? what + ": " + suffix : what;
+    }
+
+    // A column key for text: an empty text is no value, so it sorts last (the library does not treat "" as missing).
+    private static IComparable? TextKey(string? text) => string.IsNullOrEmpty(text) ? null : text;
+
+    // The header tip of a column that sorts: its own tip, then the one-line hint on how to sort.
+    private static string? SortTip(string? tip) => tip is null ? null : tip + " " + LedgerTips.HeaderSortHint;
+
+    // The options every Ledger table shares: the flags and a header that stays put, no sort until the player clicks, and the
+    // third click back to the natural order. size is read every frame, so it follows the room left in the tab.
+    private static SortableTableOptions<T> LedgerTable<T>(Func<Vector2> size, IReadOnlyList<int>? notSortable = null, int rowLimit = 0, Action? footer = null) => new()
+    {
+        TableFlags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.Resizable
+            | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY,
+        FreezeRows = 1,
+        AllowUnsorted = true,
+        OuterSizeProvider = size,
+        NotSortableColumns = notSortable,
+        RowLimit = rowLimit,
+        DrawFooter = footer,
+    };
 
     // Outer size of a vertically scrolling table: the height left in the tab, never less than the floor (in unscaled pixels). The share
     // below 1 leaves room for a second section under the table. Without ScrollY and a height the header cannot stay put.
     private static Vector2 TableSize(float floor, float share = 1f) =>
         new(0f, Math.Max(ImGui.GetContentRegionAvail().Y * share, floor * ImGuiHelpers.GlobalScale));
 
-    private void DrawEntries(Snapshot snap, IReadOnlyList<EntryRow> rows, string tableId)
+    private SortableTable<EntryRow> BuildOtherTable() => new(
+        "lgt-ledger-other",
+        new[]
+        {
+            new TableColumn<EntryRow>("Time", r => r.Entry.At, SortTip(LedgerTips.ColEntryTime), preferDescending: true),
+            new TableColumn<EntryRow>(LedgerWindowText.InferredMarker, r => r.Entry.Confidence == Confidence.Inferred ? 1 : 0, SortTip(LedgerTips.ColEntryInferred), preferDescending: true),
+            new TableColumn<EntryRow>("What", r => r.What, SortTip(LedgerTips.ColEntryWhat)),
+            new TableColumn<EntryRow>("Item", r => TextKey(r.ItemText == "-" ? null : r.ItemText), SortTip(LedgerTips.ColEntryItem)),
+            new TableColumn<EntryRow>("Qty", r => r.Entry.Quantity, SortTip(LedgerTips.ColEntryQty), preferDescending: true),
+            new TableColumn<EntryRow>("Unit price", r => r.Entry.UnitPrice, SortTip(LedgerTips.ColEntryUnitPrice), preferDescending: true),
+            new TableColumn<EntryRow>("Tax", r => r.Entry.Tax, SortTip(LedgerTips.ColEntryTax), preferDescending: true),
+            new TableColumn<EntryRow>("Gil", r => r.Entry.GilDelta, SortTip(LedgerTips.ColEntryGil), preferDescending: true),
+            new TableColumn<EntryRow>("Venue", r => TextKey(r.Entry.Venue is null ? null : LedgerWindowText.Venue(r.Entry.Venue)), SortTip(LedgerTips.ColEntryVenue)),
+            new TableColumn<EntryRow>("Market that day", r => r.Median, SortTip(LedgerTips.ColEntryMarket), preferDescending: true),
+            new TableColumn<EntryRow>("Notes", r => TextKey(r.Notes), SortTip(LedgerTips.ColEntryNotes)),
+            new TableColumn<EntryRow>("##actions", r => r.Entry.Id.ToString(), LedgerTips.ColActions),
+        },
+        options: LedgerTable<EntryRow>(() => TableSize(80f), new[] { 11 }, MaxRows));
+
+    private void DrawEntries(Snapshot snap, IReadOnlyList<EntryRow> rows)
     {
         if (rows.Count == 0)
         {
@@ -1169,48 +1168,19 @@ public sealed class LedgerWindow : Window
                 + rows.Count.ToString(CultureInfo.InvariantCulture) + " entries. Narrow the days shown to see others.");
         }
 
-        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
-        if (!ImGui.BeginTable(tableId, 12, flags, TableSize(80f)))
+        _otherTable.Draw(rows, row =>
         {
-            return;
-        }
-
-        try
-        {
-            ImGui.TableSetupScrollFreeze(0, 1);
-            ImGui.TableSetupColumn("Time");
-            ImGui.TableSetupColumn(LedgerWindowText.InferredMarker);
-            ImGui.TableSetupColumn("What");
-            ImGui.TableSetupColumn("Item");
-            ImGui.TableSetupColumn("Qty");
-            ImGui.TableSetupColumn("Unit price");
-            ImGui.TableSetupColumn("Tax");
-            ImGui.TableSetupColumn("Gil");
-            ImGui.TableSetupColumn("Venue");
-            ImGui.TableSetupColumn("Market that day");
-            ImGui.TableSetupColumn("Notes");
-            ImGui.TableSetupColumn("##actions");
-            DrawHeaders(EntryHeaderTips);
-
-            foreach (var row in rows.Take(MaxRows))
+            // Keyed by the entry's own id, not its position, so a refresh between press and release cannot move a click to another entry.
+            ImGui.PushID(row.Entry.Id.ToString());
+            try
             {
-                // Keyed by the entry's own id, not its position, so a refresh between press and release cannot move a click to another entry.
-                ImGui.PushID(row.Entry.Id.ToString());
-                try
-                {
-                    DrawEntryRow(snap, row);
-                }
-                finally
-                {
-                    ImGui.PopID();
-                }
+                DrawEntryRow(snap, row);
             }
-        }
-        finally
-        {
-            ImGui.EndTable();
-        }
+            finally
+            {
+                ImGui.PopID();
+            }
+        });
     }
 
     // True for the text just drawn when it did not fit its column, or ran past the window's edge.
@@ -1231,8 +1201,7 @@ public sealed class LedgerWindow : Window
     private void DrawEntryRow(Snapshot snap, EntryRow row)
     {
         var e = row.Entry;
-        ImGui.TableNextRow();
-        ImGui.TableNextColumn();
+        ImGui.TableSetColumnIndex(0);
         ImGui.TextUnformatted(LedgerWindowText.LocalTime(e.At));
         ImGui.TableNextColumn();
         if (e.Confidence == Confidence.Inferred)
@@ -1245,12 +1214,7 @@ public sealed class LedgerWindow : Window
         }
 
         ImGui.TableNextColumn();
-        var what = LedgerWindowText.Kind(e.Kind) + (e.Deleted ? " (deleted)" : string.Empty);
-        if (EntryKindRules.WhatSuffix(e, LedgerWindowText.Label) is { } suffix)
-        {
-            what += ": " + suffix;
-        }
-
+        var what = row.What;
         var whatSpace = ImGui.GetContentRegionAvail().X;
         ImGui.TextUnformatted(what);
         if (ImGui.IsItemHovered())
@@ -1415,8 +1379,29 @@ public sealed class LedgerWindow : Window
             Tip.Last(LedgerTips.AllTotalsAdjusted);
         }
 
-        DrawEntries(snap, snap.Others, "lgt-ledger-other");
+        DrawEntries(snap, snap.Others);
     }
+
+    private SortableTable<ItemRow> BuildItemsTable() => new(
+        "lgt-ledger-items",
+        new[]
+        {
+            new TableColumn<ItemRow>("Item", r => _names.NameOf(r.ItemId), SortTip(LedgerTips.ColItemItem)),
+            new TableColumn<ItemRow>("Q", r => (int)r.Quality, SortTip(LedgerTips.ColItemQuality)),
+            new TableColumn<ItemRow>("Bought", r => r.BoughtUnits, SortTip(LedgerTips.ColItemBought), preferDescending: true),
+            new TableColumn<ItemRow>("Spent", r => r.Spent, SortTip(LedgerTips.ColItemSpent), preferDescending: true),
+            new TableColumn<ItemRow>("Sold", r => r.SoldUnits, SortTip(LedgerTips.ColItemSold), preferDescending: true),
+            new TableColumn<ItemRow>("Made", r => r.Made, SortTip(LedgerTips.ColItemMade), preferDescending: true),
+            new TableColumn<ItemRow>("Crafted", r => r.CraftedUnits, SortTip(LedgerTips.ColItemCrafted), preferDescending: true),
+            new TableColumn<ItemRow>("Avg buy", r => r.AvgBuyPrice, SortTip(LedgerTips.ColItemAvgBuy), preferDescending: true),
+            new TableColumn<ItemRow>("Avg sale", r => r.AvgSalePrice, SortTip(LedgerTips.ColItemAvgSale), preferDescending: true),
+            new TableColumn<ItemRow>("Profit", r => r.Profit, SortTip(LedgerTips.ColItemProfit), preferDescending: true),
+            new TableColumn<ItemRow>("Vs market", r => r.VsMarket, SortTip(LedgerTips.ColItemVsMarket), preferDescending: true),
+            new TableColumn<ItemRow>("No gil", r => r.MissingGilCount > 0 ? r.MissingGilCount : null, SortTip(LedgerTips.ColItemNoGil), preferDescending: true),
+            new TableColumn<ItemRow>(LedgerWindowText.ItemCraftedCostHeader, r => r.CraftedUnitsSold > 0 ? r.CraftedMaterialCost : null, SortTip(LedgerTips.ItemCrafted), preferDescending: true),
+            new TableColumn<ItemRow>(LedgerWindowText.ItemProfitAfterMaterialsHeader, r => r.CraftedUnitsSold > 0 ? r.ProfitAfterMaterials : null, SortTip(LedgerTips.ItemCrafted), preferDescending: true),
+        },
+        options: LedgerTable<ItemRow>(() => _snap?.Items.Together.Count > 0 ? TableSize(120f, 0.55f) : TableSize(80f)));
 
     private void DrawPerItem(Snapshot snap)
     {
@@ -1427,29 +1412,9 @@ public sealed class LedgerWindow : Window
             return;
         }
 
-        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
-        var size = view.Together.Count > 0 ? TableSize(120f, 0.55f) : TableSize(80f);
-        if (view.Rows.Count > 0 && ImGui.BeginTable("lgt-ledger-items", 14, flags, size))
+        if (view.Rows.Count > 0)
         {
-            try
-            {
-                ImGui.TableSetupScrollFreeze(0, 1);
-                foreach (var h in new[] { "Item", "Q", "Bought", "Spent", "Sold", "Made", "Crafted", "Avg buy", "Avg sale", "Profit", "Vs market", "No gil", LedgerWindowText.ItemCraftedCostHeader, LedgerWindowText.ItemProfitAfterMaterialsHeader })
-                {
-                    ImGui.TableSetupColumn(h);
-                }
-
-                DrawHeaders(ItemHeaderTips);
-                foreach (var r in view.Rows)
-                {
-                    DrawItemRow(r);
-                }
-            }
-            finally
-            {
-                ImGui.EndTable();
-            }
+            _itemsTable.Draw(view.Rows, DrawItemRow);
         }
 
         if (view.Together.Count > 0)
@@ -1476,8 +1441,7 @@ public sealed class LedgerWindow : Window
 
     private void DrawItemRow(ItemRow r)
     {
-        ImGui.TableNextRow();
-        ImGui.TableNextColumn();
+        ImGui.TableSetColumnIndex(0);
         FullText(_names.NameOf(r.ItemId));
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(LedgerWindowText.QualityText(r.Quality));
@@ -1520,6 +1484,25 @@ public sealed class LedgerWindow : Window
         _craftedPeriod == LedgerWindowText.CraftedCustomIndex
             ? LedgerWindowText.ClampCraftedDays(_craftedCustomDays)
             : LedgerWindowText.CraftedPeriodDays[_craftedPeriod];
+
+    // The keys are the numbers, not the "at least" or "at most" text in front of them.
+    private SortableTable<CraftedItemRow> BuildCraftedTable() => new(
+        "lgt-ledger-crafted",
+        new[]
+        {
+            new TableColumn<CraftedItemRow>(LedgerWindowText.CraftedTableHeaders[0], r => _names.NameOf(r.ItemId), SortTip(LedgerTips.ColCraftedItem)),
+            new TableColumn<CraftedItemRow>(LedgerWindowText.CraftedTableHeaders[1], r => (int)r.Quality, SortTip(LedgerTips.ColCraftedQuality)),
+            new TableColumn<CraftedItemRow>(LedgerWindowText.CraftedTableHeaders[2], r => r.Units, SortTip(LedgerTips.ColCraftedUnits), preferDescending: true),
+            new TableColumn<CraftedItemRow>(LedgerWindowText.CraftedTableHeaders[3], r => r.Revenue, SortTip(LedgerTips.ColCraftedRevenue), preferDescending: true),
+            new TableColumn<CraftedItemRow>(LedgerWindowText.CraftedTableHeaders[4], r => r.MaterialCost, SortTip(LedgerTips.ColCraftedMaterialCost), preferDescending: true),
+            new TableColumn<CraftedItemRow>(LedgerWindowText.CraftedTableHeaders[5], r => r.Profit, SortTip(LedgerTips.ColCraftedGilProfit), preferDescending: true),
+            new TableColumn<CraftedItemRow>(LedgerWindowText.CraftedTableHeaders[6], r => r.Margin, SortTip(LedgerTips.ColCraftedGilMargin), preferDescending: true),
+            new TableColumn<CraftedItemRow>(LedgerWindowText.CraftedTableHeaders[7], r => r.ValueMaterialCost, SortTip(LedgerTips.ColCraftedValueMaterialCost), preferDescending: true),
+            new TableColumn<CraftedItemRow>(LedgerWindowText.CraftedTableHeaders[8], r => r.ValueProfit, SortTip(LedgerTips.ColCraftedValueProfit), preferDescending: true),
+            new TableColumn<CraftedItemRow>(LedgerWindowText.CraftedTableHeaders[9], r => r.ValueMargin, SortTip(LedgerTips.ColCraftedValueMargin), preferDescending: true),
+            new TableColumn<CraftedItemRow>(LedgerWindowText.CraftedTableHeaders[10], r => r.AvgUnitProfit, SortTip(LedgerTips.ColCraftedProfitPerUnit), preferDescending: true),
+        },
+        options: LedgerTable<CraftedItemRow>(() => TableSize(80f)));
 
     private void DrawCrafted(Snapshot snap)
     {
@@ -1601,68 +1584,48 @@ public sealed class LedgerWindow : Window
             return;
         }
 
-        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
-        if (!ImGui.BeginTable("lgt-ledger-crafted", LedgerWindowText.CraftedTableHeaders.Length, flags, TableSize(80f)))
+        _craftedTable.Draw(c.Items, DrawCraftedRow);
+    }
+
+    private void DrawCraftedRow(CraftedItemRow r)
+    {
+        ImGui.TableSetColumnIndex(0);
+        FullText(_names.NameOf(r.ItemId));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(LedgerWindowText.QualityText(r.Quality));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(r.Units.ToString(CultureInfo.InvariantCulture));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(UiText.GilText(r.Revenue));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(LedgerWindowText.BoundGil(r.MaterialCost, r.CostIsAtLeast, LedgerWindowText.AtLeast));
+        BoundTip(r.CostIsAtLeast, LedgerTips.CraftedAtLeast);
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(LedgerWindowText.BoundGil(r.Profit, r.CostIsAtLeast, LedgerWindowText.AtMost));
+        if (ImGui.IsItemHovered())
         {
-            return;
+            Tip.Show(LedgerTips.CraftedRowGil(r));
         }
 
-        try
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted((r.CostIsAtLeast && r.Margin is not null ? LedgerWindowText.AtMost : string.Empty) + LedgerWindowText.MarginText(r.Margin));
+        BoundTip(r.CostIsAtLeast && r.Margin is not null, LedgerTips.CraftedAtLeast);
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(LedgerWindowText.BoundGil(r.ValueMaterialCost, r.ValueCostIsAtLeast, LedgerWindowText.AtLeast));
+        BoundTip(r.ValueCostIsAtLeast, LedgerTips.CraftedValueBound);
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(LedgerWindowText.BoundGil(r.ValueProfit, r.ValueCostIsAtLeast, LedgerWindowText.AtMost));
+        if (ImGui.IsItemHovered())
         {
-            ImGui.TableSetupScrollFreeze(0, 1);
-            foreach (var h in LedgerWindowText.CraftedTableHeaders)
-            {
-                ImGui.TableSetupColumn(h);
-            }
-
-            DrawHeaders(CraftedHeaderTips);
-            foreach (var r in c.Items)
-            {
-                ImGui.TableNextRow();
-                ImGui.TableNextColumn();
-                FullText(_names.NameOf(r.ItemId));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(LedgerWindowText.QualityText(r.Quality));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(r.Units.ToString(CultureInfo.InvariantCulture));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(UiText.GilText(r.Revenue));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(LedgerWindowText.BoundGil(r.MaterialCost, r.CostIsAtLeast, LedgerWindowText.AtLeast));
-                BoundTip(r.CostIsAtLeast, LedgerTips.CraftedAtLeast);
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(LedgerWindowText.BoundGil(r.Profit, r.CostIsAtLeast, LedgerWindowText.AtMost));
-                if (ImGui.IsItemHovered())
-                {
-                    Tip.Show(LedgerTips.CraftedRowGil(r));
-                }
-
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted((r.CostIsAtLeast && r.Margin is not null ? LedgerWindowText.AtMost : string.Empty) + LedgerWindowText.MarginText(r.Margin));
-                BoundTip(r.CostIsAtLeast && r.Margin is not null, LedgerTips.CraftedAtLeast);
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(LedgerWindowText.BoundGil(r.ValueMaterialCost, r.ValueCostIsAtLeast, LedgerWindowText.AtLeast));
-                BoundTip(r.ValueCostIsAtLeast, LedgerTips.CraftedValueBound);
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(LedgerWindowText.BoundGil(r.ValueProfit, r.ValueCostIsAtLeast, LedgerWindowText.AtMost));
-                if (ImGui.IsItemHovered())
-                {
-                    Tip.Show(LedgerTips.CraftedRowValue(r));
-                }
-
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted((r.ValueCostIsAtLeast && r.ValueMargin is not null ? LedgerWindowText.AtMost : string.Empty) + LedgerWindowText.MarginText(r.ValueMargin));
-                BoundTip(r.ValueCostIsAtLeast && r.ValueMargin is not null, LedgerTips.CraftedValueBound);
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(LedgerWindowText.BoundGil(r.AvgUnitProfit, r.CostIsAtLeast, LedgerWindowText.AtMost));
-                BoundTip(r.CostIsAtLeast && r.AvgUnitProfit is not null, LedgerTips.CraftedAtLeast);
-            }
+            Tip.Show(LedgerTips.CraftedRowValue(r));
         }
-        finally
-        {
-            ImGui.EndTable();
-        }
+
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted((r.ValueCostIsAtLeast && r.ValueMargin is not null ? LedgerWindowText.AtMost : string.Empty) + LedgerWindowText.MarginText(r.ValueMargin));
+        BoundTip(r.ValueCostIsAtLeast && r.ValueMargin is not null, LedgerTips.CraftedValueBound);
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(LedgerWindowText.BoundGil(r.AvgUnitProfit, r.CostIsAtLeast, LedgerWindowText.AtMost));
+        BoundTip(r.CostIsAtLeast && r.AvgUnitProfit is not null, LedgerTips.CraftedAtLeast);
     }
 
     // The reason on a figure marked "at least" or "at most".
@@ -1713,6 +1676,33 @@ public sealed class LedgerWindow : Window
         }
     }
 
+    private SortableTable<CraftSessionRow> BuildCraftsTable() => new(
+        "lgt-ledger-crafts",
+        new[]
+        {
+            new TableColumn<CraftSessionRow>("Time", s => s.At, SortTip(LedgerTips.ColCraftTime), preferDescending: true),
+            new TableColumn<CraftSessionRow>("Made", s => TextKey(s.Failed ? "(failed, nothing made)" : string.Join(", ", s.Products.Select(p => LedgerWindowText.ItemLineText(_names, p)))), SortTip(LedgerTips.ColCraftMade)),
+            new TableColumn<CraftSessionRow>("Materials", s => TextKey(string.Join(", ", s.Materials.Select(m => LedgerWindowText.ItemLineText(_names, m)))), SortTip(LedgerTips.ColCraftMaterials)),
+            new TableColumn<CraftSessionRow>("Material cost", s => s.MaterialCost, SortTip(LedgerTips.ColCraftMaterialCost), preferDescending: true),
+            new TableColumn<CraftSessionRow>("Cost per unit", s => s.MultiProduct ? null : s.CostPerUnit, SortTip(LedgerTips.ColCraftCostPerUnit), preferDescending: true),
+            new TableColumn<CraftSessionRow>("Avg sale", s => s.AvgSalePrice, SortTip(LedgerTips.ColCraftAvgSale), preferDescending: true),
+            new TableColumn<CraftSessionRow>("Margin per unit (estimate)", s => s.EstimatedMarginPerUnit, SortTip(LedgerTips.ColCraftMargin), preferDescending: true),
+            new TableColumn<CraftSessionRow>("Market margin (estimate)", s => s.MarketValueMargin, SortTip(LedgerTips.ColCraftMarketMargin), preferDescending: true),
+        },
+        options: LedgerTable<CraftSessionRow>(() => _snap?.Crafts.Products.Count > 0 ? TableSize(120f, 0.55f) : TableSize(80f)));
+
+    private SortableTable<CraftProductRow> BuildProductsTable() => new(
+        "lgt-ledger-products",
+        new[]
+        {
+            new TableColumn<CraftProductRow>("Product", p => _names.NameOf(p.ItemId), SortTip(LedgerTips.ColProductProduct)),
+            new TableColumn<CraftProductRow>("Q", p => (int)p.Quality, SortTip(LedgerTips.ColProductQuality)),
+            new TableColumn<CraftProductRow>("Units", p => p.Units, SortTip(LedgerTips.ColProductUnits), preferDescending: true),
+            new TableColumn<CraftProductRow>("Total cost (single-product crafts)", p => p.TotalCost, SortTip(LedgerTips.ColProductTotalCost), preferDescending: true),
+            new TableColumn<CraftProductRow>("Cost per unit", p => p.CostPerUnit, SortTip(LedgerTips.ColProductCostPerUnit), preferDescending: true),
+        },
+        options: LedgerTable<CraftProductRow>(() => TableSize(120f)));
+
     private void DrawPerCraft(Snapshot snap)
     {
         var view = snap.Crafts;
@@ -1722,30 +1712,7 @@ public sealed class LedgerWindow : Window
             return;
         }
 
-        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
-        var size = view.Products.Count > 0 ? TableSize(120f, 0.55f) : TableSize(80f);
-        if (ImGui.BeginTable("lgt-ledger-crafts", 8, flags, size))
-        {
-            try
-            {
-                ImGui.TableSetupScrollFreeze(0, 1);
-                foreach (var h in new[] { "Time", "Made", "Materials", "Material cost", "Cost per unit", "Avg sale", "Margin per unit (estimate)", "Market margin (estimate)" })
-                {
-                    ImGui.TableSetupColumn(h);
-                }
-
-                DrawHeaders(CraftHeaderTips);
-                foreach (var s in view.Sessions)
-                {
-                    DrawSessionRow(s);
-                }
-            }
-            finally
-            {
-                ImGui.EndTable();
-            }
-        }
+        _craftsTable.Draw(view.Sessions, DrawSessionRow);
 
         if (view.Products.Count == 0)
         {
@@ -1755,45 +1722,28 @@ public sealed class LedgerWindow : Window
         ImGui.Spacing();
         ImGui.TextUnformatted("Per product");
         Tip.Last(LedgerTips.PerProductHeading);
-        if (ImGui.BeginTable("lgt-ledger-products", 5, flags, TableSize(120f)))
-        {
-            try
-            {
-                ImGui.TableSetupScrollFreeze(0, 1);
-                foreach (var h in new[] { "Product", "Q", "Units", "Total cost (single-product crafts)", "Cost per unit" })
-                {
-                    ImGui.TableSetupColumn(h);
-                }
+        _productsTable.Draw(view.Products, DrawProductRow);
+    }
 
-                DrawHeaders(ProductHeaderTips);
-                foreach (var p in view.Products)
-                {
-                    ImGui.TableNextRow();
-                    ImGui.TableNextColumn();
-                    FullText(_names.NameOf(p.ItemId));
-                    ImGui.TableNextColumn();
-                    ImGui.TextUnformatted(LedgerWindowText.QualityText(p.Quality));
-                    ImGui.TableNextColumn();
-                    ImGui.TextUnformatted(p.Units.ToString(CultureInfo.InvariantCulture));
-                    ImGui.TableNextColumn();
-                    ImGui.TextUnformatted((p.CostIsAtLeast ? LedgerWindowText.AtLeast : string.Empty) + UiText.GilText(p.TotalCost));
-                    BoundTip(p.CostIsAtLeast, LedgerTips.CraftCostAtLeast);
-                    ImGui.TableNextColumn();
-                    ImGui.TextUnformatted((p.CostIsAtLeast && p.CostPerUnit is not null ? LedgerWindowText.AtLeast : string.Empty) + UiText.GilText(p.CostPerUnit));
-                    BoundTip(p.CostIsAtLeast && p.CostPerUnit is not null, LedgerTips.CraftCostAtLeast);
-                }
-            }
-            finally
-            {
-                ImGui.EndTable();
-            }
-        }
+    private void DrawProductRow(CraftProductRow p)
+    {
+        ImGui.TableSetColumnIndex(0);
+        FullText(_names.NameOf(p.ItemId));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(LedgerWindowText.QualityText(p.Quality));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(p.Units.ToString(CultureInfo.InvariantCulture));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted((p.CostIsAtLeast ? LedgerWindowText.AtLeast : string.Empty) + UiText.GilText(p.TotalCost));
+        BoundTip(p.CostIsAtLeast, LedgerTips.CraftCostAtLeast);
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted((p.CostIsAtLeast && p.CostPerUnit is not null ? LedgerWindowText.AtLeast : string.Empty) + UiText.GilText(p.CostPerUnit));
+        BoundTip(p.CostIsAtLeast && p.CostPerUnit is not null, LedgerTips.CraftCostAtLeast);
     }
 
     private void DrawSessionRow(CraftSessionRow s)
     {
-        ImGui.TableNextRow();
-        ImGui.TableNextColumn();
+        ImGui.TableSetColumnIndex(0);
         ImGui.TextUnformatted(LedgerWindowText.LocalTime(s.At));
         ImGui.TableNextColumn();
         var products = s.Products.Select(p => LedgerWindowText.ItemLineText(_names, p)).ToArray();
@@ -1833,6 +1783,21 @@ public sealed class LedgerWindow : Window
         }
     }
 
+    private SortableTable<DayRow> BuildDaysTable() => new(
+        "lgt-ledger-days",
+        new[]
+        {
+            new TableColumn<DayRow>("Day", d => d.Day, SortTip(LedgerTips.ColDayDay), preferDescending: true),
+            new TableColumn<DayRow>("Spent", d => d.Spent, SortTip(LedgerTips.ColDaySpent), preferDescending: true),
+            new TableColumn<DayRow>("Made", d => d.Made, SortTip(LedgerTips.ColDayMade), preferDescending: true),
+            new TableColumn<DayRow>("Net", d => d.Net, SortTip(LedgerTips.ColDayNet), preferDescending: true),
+            new TableColumn<DayRow>("Other gil (net)", d => d.OtherNet, SortTip(LedgerTips.ColDayOtherGil), preferDescending: true),
+            new TableColumn<DayRow>("Entries", d => d.EntryCount, SortTip(LedgerTips.ColDayEntries), preferDescending: true),
+            new TableColumn<DayRow>("Inferred", d => d.InferredCount > 0 ? d.InferredCount : null, SortTip(LedgerTips.ColDayInferred), preferDescending: true),
+            new TableColumn<DayRow>("No gil value", d => d.MissingGilCount > 0 ? d.MissingGilCount : null, SortTip(LedgerTips.ColDayNoGil), preferDescending: true),
+        },
+        options: LedgerTable<DayRow>(() => TableSize(80f)));
+
     private void DrawPerDay(Snapshot snap)
     {
         ImGui.TextDisabled(LedgerWindowText.DayZoneNote + TimeZoneInfo.Local.DisplayName);
@@ -1842,52 +1807,32 @@ public sealed class LedgerWindow : Window
             return;
         }
 
-        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
-        if (!ImGui.BeginTable("lgt-ledger-days", 8, flags, TableSize(80f)))
+        _daysTable.Draw(snap.Days, DrawDayRow);
+    }
+
+    private void DrawDayRow(DayRow d)
+    {
+        ImGui.TableSetColumnIndex(0);
+        ImGui.TextUnformatted(d.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        ImGui.TableNextColumn();
+        InferredCell(d.Spent, d.InferredCount, d.InferredGil);
+        ImGui.TableNextColumn();
+        InferredCell(d.Made, d.InferredCount, d.InferredGil);
+        ImGui.TableNextColumn();
+        InferredCell(d.Net, d.InferredCount, d.InferredGil);
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(LedgerWindowText.SignedGil(d.OtherNet));
+        if (d.OtherByLabel.Count > 0 && ImGui.IsItemHovered())
         {
-            return;
+            Tip.Show(string.Join("\n", d.OtherByLabel.Select(p => LedgerWindowText.Label(p.Key) + ": " + LedgerWindowText.SignedGil(p.Value))));
         }
 
-        try
-        {
-            ImGui.TableSetupScrollFreeze(0, 1);
-            foreach (var h in new[] { "Day", "Spent", "Made", "Net", "Other gil (net)", "Entries", "Inferred", "No gil value" })
-            {
-                ImGui.TableSetupColumn(h);
-            }
-
-            DrawHeaders(DayHeaderTips);
-            foreach (var d in snap.Days)
-            {
-                ImGui.TableNextRow();
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(d.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-                ImGui.TableNextColumn();
-                InferredCell(d.Spent, d.InferredCount, d.InferredGil);
-                ImGui.TableNextColumn();
-                InferredCell(d.Made, d.InferredCount, d.InferredGil);
-                ImGui.TableNextColumn();
-                InferredCell(d.Net, d.InferredCount, d.InferredGil);
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(LedgerWindowText.SignedGil(d.OtherNet));
-                if (d.OtherByLabel.Count > 0 && ImGui.IsItemHovered())
-                {
-                    Tip.Show(string.Join("\n", d.OtherByLabel.Select(p => LedgerWindowText.Label(p.Key) + ": " + LedgerWindowText.SignedGil(p.Value))));
-                }
-
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(d.EntryCount.ToString(CultureInfo.InvariantCulture));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(d.InferredCount > 0 ? d.InferredCount.ToString(CultureInfo.InvariantCulture) : string.Empty);
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(d.MissingGilCount > 0 ? d.MissingGilCount.ToString(CultureInfo.InvariantCulture) : string.Empty);
-            }
-        }
-        finally
-        {
-            ImGui.EndTable();
-        }
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(d.EntryCount.ToString(CultureInfo.InvariantCulture));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(d.InferredCount > 0 ? d.InferredCount.ToString(CultureInfo.InvariantCulture) : string.Empty);
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(d.MissingGilCount > 0 ? d.MissingGilCount.ToString(CultureInfo.InvariantCulture) : string.Empty);
     }
 
     // The Entries tab (v0.6.1): the old All entries tab with the old Entries tab's extra columns to the right of Status. Rows are full-width
@@ -1929,56 +1874,12 @@ public sealed class LedgerWindow : Window
 
         DrawColumnsButton();
 
-        // Sortable and SortTristate: click a header to sort, again to reverse, a third time for the normal order. Hideable adds the
-        // column checkboxes to ImGui's own right-click header menu, which SyncEntriesTable keeps in step with the Columns popup.
-        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY
-            | ImGuiTableFlags.Sortable | ImGuiTableFlags.SortTristate | ImGuiTableFlags.Hideable;
-        // 2026-12-13: a new id, so widths saved for the old 13-column layout are not applied to the wrong columns.
-        if (!ImGui.BeginTable("lgt-ledger-entries", EntryColumnOrder.Length, flags, TableSize(80f)))
-        {
-            return;
-        }
-
-        try
-        {
-            foreach (var column in EntryColumnOrder)
-            {
-                var label = EntriesColumns.Label(column);
-                if (column == EntryColumn.What)
-                {
-                    // A bounded default width, still resizable; longer text is clipped and shown in full in the row tooltip.
-                    ImGui.TableSetupColumn(label, ImGuiTableColumnFlags.WidthFixed, WhatColumnWidth * ImGuiHelpers.GlobalScale);
-                }
-                else
-                {
-                    ImGui.TableSetupColumn(label);
-                }
-            }
-
-            ImGui.TableSetupScrollFreeze(2, 1);
-            DrawHeaders(AllHeaderTips);
-            SyncEntriesTable();
-
-            // Sorted before the cap, so the rows listed are the first of the whole range in the chosen order.
-            foreach (var line in SortedEntries(all.Lines).Take(MaxRows))
-            {
-                // Keyed by the entry's own id, like every row list here, so a refresh cannot move a click to another entry.
-                ImGui.PushID(line.PushKey);
-                try
-                {
-                    DrawEntryLine(snap, line);
-                }
-                finally
-                {
-                    ImGui.PopID();
-                }
-            }
-        }
-        finally
-        {
-            ImGui.EndTable();
-        }
+        // The table sorts on a header click (and again to reverse, a third time for the normal order) and has the column checkboxes in
+        // its own right-click header menu, which the Columns popup stays in step with through SetColumnHidden and HiddenChanged.
+        _entriesDrew = false;
+        _entriesTable.Draw(all.Lines, line => DrawEntryLine(snap, line));
+        RepushSavedEntriesSort();
+        ReconcileHiddenColumns();
     }
 
     private void DrawColumnsButton()
@@ -2068,74 +1969,120 @@ public sealed class LedgerWindow : Window
         return pressed;
     }
 
-    // A choice made in the Columns popup. Hiding the sorted column ends the sort (ImGui does the same), so no hidden column orders the rows.
+    // The Entries table (1.13.0.0): a library table. The columns are the EntryColumn values in order, so a column's index is its enum value
+    // and the saved sort name maps both ways through EntriesColumns. The sort key of a column is the value, never the shown text.
+    private SortableTable<AllLine> BuildEntriesTable()
+    {
+        static TableColumn<AllLine> Col(EntryColumn column, Func<EntrySortKeys, IComparable?> key, bool descendingFirst = false) => new(
+            EntriesColumns.Label(column), line => key(line.Keys), EntriesColumns.HeaderTip(column),
+            // A bounded default width, still resizable; longer text is clipped and shown in full in the row tooltip.
+            columnWidth: column == EntryColumn.What ? WhatColumnWidth : 0f,
+            fixedWidth: column == EntryColumn.What,
+            preferDescending: descendingFirst);
+
+        // In EntryColumn order. A missing value (no number, no gil, no venue, no units, empty text) sorts last in both directions.
+        var columns = new[]
+        {
+            Col(EntryColumn.Number, k => k.Number),
+            Col(EntryColumn.Time, k => k.Time, descendingFirst: true),
+            Col(EntryColumn.Type, k => TextKey(k.Type)),
+            Col(EntryColumn.What, k => TextKey(k.What)),
+            Col(EntryColumn.Gil, k => k.Gil, descendingFirst: true),
+            Col(EntryColumn.Venue, k => TextKey(k.Venue)),
+            Col(EntryColumn.Status, k => TextKey(k.Status)),
+            Col(EntryColumn.Qty, k => k.Qty, descendingFirst: true),
+            Col(EntryColumn.UnitPrice, k => k.UnitPrice, descendingFirst: true),
+            Col(EntryColumn.Tax, k => k.Tax, descendingFirst: true),
+            Col(EntryColumn.Market, k => k.Market, descendingFirst: true),
+            Col(EntryColumn.Notes, k => TextKey(k.Notes)),
+        };
+
+        var table = new SortableTable<AllLine>(
+            "lgt-ledger-entries",
+            columns,
+            options: new SortableTableOptions<AllLine>
+            {
+                // Hideable adds the column checkboxes to the header's right-click menu; AllowUnsorted adds the third click.
+                TableFlags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.Resizable
+                    | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY | ImGuiTableFlags.Hideable,
+                FreezeRows = 1,
+                FreezeColumns = 2,
+                AllowUnsorted = true,
+                OuterSizeProvider = () => TableSize(80f),
+                WidthScale = () => ImGuiHelpers.GlobalScale,
+                // The cap is applied after the sort, so the rows listed are the first of the whole range in the chosen order.
+                RowLimit = MaxRows,
+                DrawFooter = () => _entriesDrew = true,
+                RowId = line => line.Row.Entry.Id.GetHashCode(),
+                StartLevels = EntriesColumns.SavedLevels(_entrySortName, _entrySortDescending, _hiddenColumns),
+                ChangedLevels = levels =>
+                {
+                    (_entrySortName, _entrySortDescending) = EntriesColumns.SavedFromLevels(levels);
+                    SaveEntriesTable();
+                },
+                HiddenChanged = flags =>
+                {
+                    _hiddenColumns = EntriesColumns.FromFlags(flags);
+                    SaveEntriesTable();
+                },
+            });
+
+        // The saved choices are pushed into ImGui's own table state once, as it may hold older ones.
+        table.SetLevels(EntriesColumns.SavedLevels(_entrySortName, _entrySortDescending, _hiddenColumns));
+        foreach (var column in _hiddenColumns)
+        {
+            table.SetColumnHidden((int)column, true);
+        }
+
+        return table;
+    }
+
+    // A choice made in the Columns popup. Hiding the sorted column ends the sort (the table does the same), so no hidden column orders the rows.
     private void ChooseColumns(HashSet<EntryColumn> hidden)
     {
         _hiddenColumns = hidden;
-        _pushColumns = true;
-        if (_entrySort is { } sorted && hidden.Contains(sorted))
+        foreach (var column in EntryColumnOrder)
         {
-            (_entrySort, _entrySortDescending) = (null, false);
+            _entriesTable.SetColumnHidden((int)column, hidden.Contains(column));
+        }
+
+        if (EntriesColumns.SortIndex(_entrySortName, new HashSet<EntryColumn>()) is var sorted and >= 0 && hidden.Contains((EntryColumn)sorted))
+        {
+            (_entrySortName, _entrySortDescending) = (string.Empty, false);
         }
 
         SaveEntriesTable();
     }
 
-    // Called inside the table, after its header row. A choice of ours is pushed to ImGui and read back from the next frame on;
-    // otherwise whatever ImGui holds (a header click, or its right-click column menu) is taken as the choice and saved.
-    private void SyncEntriesTable()
+    // Once, after the first frame in which the table really drew: if the table shows a different sort from the saved one (ImGui's own copy won
+    // on frame 1, or the library cleared the sort because ImGui had the sorted column hidden), push the saved one back. SetLevels calls no
+    // callback, so nothing is saved here and the settings keep naming the saved sort.
+    private void RepushSavedEntriesSort()
     {
-        if (_pushColumns)
+        if (_entriesSortChecked || !_entriesDrew)
         {
-            foreach (var column in EntryColumnOrder)
-            {
-                ImGui.TableSetColumnEnabled((int)column, !_hiddenColumns.Contains(column));
-            }
-
-            _pushColumns = false;
             return;
         }
 
-        if (_pushSort)
+        var saved = EntriesColumns.SavedLevels(_entrySortName, _entrySortDescending, _hiddenColumns);
+        if (SavedSortRepush.ShouldRepush(false, true, _entriesTable.Levels, saved))
         {
-            // Only once: ImGui keeps its own copy of the sort, which may be older than the saved one.
-            var direction = _entrySort is null ? ImGuiSortDirection.None
-                : _entrySortDescending ? ImGuiSortDirection.Descending : ImGuiSortDirection.Ascending;
-            ImGuiP.TableSetColumnSortDirection((int)(_entrySort ?? EntryColumn.Number), direction, false);
-            _pushSort = false;
+            _entriesTable.SetLevels(saved);
         }
 
-        var changed = false;
-        var hidden = EntryColumnOrder
-            .Where(c => (ImGui.TableGetColumnFlags((int)c) & ImGuiTableColumnFlags.IsEnabled) == 0)
-            .ToHashSet();
-        if (!hidden.SetEquals(_hiddenColumns))
-        {
-            _hiddenColumns = hidden;
-            changed = true;
-        }
+        _entriesSortChecked = true;
+    }
 
-        var specs = ImGui.TableGetSortSpecs();
-        if (!specs.IsNull && specs.SpecsDirty)
+    // After the table is drawn: a column the table shows or hides differently from our choice (ImGui's own older state on the first frame)
+    // is set to our choice. A change the player makes in the header menu reaches _hiddenColumns first, so it is never undone here.
+    private void ReconcileHiddenColumns()
+    {
+        foreach (var column in EntryColumnOrder)
         {
-            specs.SpecsDirty = false;
-            (EntryColumn? Column, bool Descending) sort = (null, false);
-            if (specs.SpecsCount > 0)
+            if (_entriesTable.Hidden[(int)column] != _hiddenColumns.Contains(column))
             {
-                var first = specs.Specs;
-                sort = ((EntryColumn)first.ColumnIndex, first.SortDirection == ImGuiSortDirection.Descending);
+                _entriesTable.SetColumnHidden((int)column, _hiddenColumns.Contains(column));
             }
-
-            if (sort != (_entrySort, _entrySortDescending))
-            {
-                (_entrySort, _entrySortDescending) = sort;
-                changed = true;
-            }
-        }
-
-        if (changed)
-        {
-            SaveEntriesTable();
         }
     }
 
@@ -2147,28 +2094,16 @@ public sealed class LedgerWindow : Window
         }
 
         _settings.EntriesHiddenColumns = EntriesColumns.Names(_hiddenColumns);
-        _settings.EntriesSortColumn = _entrySort?.ToString() ?? string.Empty;
+        _settings.EntriesSortColumn = _entrySortName;
         _settings.EntriesSortDescending = _entrySortDescending;
         _saveSettings?.Invoke();
-    }
-
-    // Re-sorted only when a rebuild brought new rows or the sort changed, never every frame.
-    private IReadOnlyList<AllLine> SortedEntries(IReadOnlyList<AllLine> lines)
-    {
-        if (!ReferenceEquals(lines, _sortedFrom) || _sortedBy != (_entrySort, _entrySortDescending))
-        {
-            _sortedFrom = lines;
-            _sortedBy = (_entrySort, _entrySortDescending);
-            _sortedLines = EntriesSort.Sort(lines, l => l.Keys, _entrySort, _entrySortDescending);
-        }
-
-        return _sortedLines;
     }
 
     private void DrawEntryLine(Snapshot snap, AllLine line)
     {
         var e = line.Row.Entry;
-        var rowColumn = EntriesColumns.RowColumn(_hiddenColumns);
+        // The first shown column carries the row's selection, hover and menu (the table knows which that is).
+        var rowColumn = (EntryColumn)Math.Max(0, _entriesTable.FirstVisibleColumn);
         var rowHovered = false;
 
         // Moves to the next column. In the first shown one, a full-width selectable takes the row's hover and clicks.
@@ -2210,7 +2145,6 @@ public sealed class LedgerWindow : Window
             }
         }
 
-        ImGui.TableNextRow();
         NextCell(EntryColumn.Number);
         ImGui.TextUnformatted(line.Number);
         NextCell(EntryColumn.Time);
@@ -2277,6 +2211,36 @@ public sealed class LedgerWindow : Window
         }
     }
 
+    // The Rewards table (1.13.0.0): a library table that keeps a subtotal row above each group. The table's rows are the reward lines;
+    // OrderLevels puts the subtotals in (and applies the row cap after the sort), so the order is RewardGroupedOrder's.
+    private SortableTable<RewardItem> BuildRewardsTable()
+    {
+        var columns = new[]
+        {
+            new TableColumn<RewardItem>("Group", i => RewardGroups.Name(i.Group), SortTip(LedgerTips.ColRewardGroup)),
+            new TableColumn<RewardItem>("Time", i => i.Line?.Row.Entry.At, SortTip(LedgerTips.ColEntryTime), preferDescending: true),
+            new TableColumn<RewardItem>("Gil", i => i.Line?.Row.Entry.GilDelta, SortTip(LedgerTips.ColEntryGil), preferDescending: true),
+            new TableColumn<RewardItem>("Message", i => TextKey(i.Line?.Message), SortTip(LedgerTips.ColRewardMessage)),
+            new TableColumn<RewardItem>("##actions", i => i.Line?.Row.Entry.Id.ToString(), LedgerTips.ColActions),
+        };
+
+        return new(
+            "lgt-ledger-rewards",
+            columns,
+            options: new SortableTableOptions<RewardItem>
+            {
+                TableFlags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.Resizable
+                    | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY,
+                FreezeRows = 1,
+                AllowUnsorted = true,
+                OuterSizeProvider = () => TableSize(80f),
+                NotSortableColumns = new[] { 4 },
+                RowId = i => i.Line is { } line ? line.Row.Entry.Id.GetHashCode() : HashCode.Combine("subtotal", i.Group),
+                OrderLevels = (lines, levels) => RewardGroupedOrder.Arrange(
+                    lines, levels, i => i.Group, group => lines.First(l => l.Group == group).SubtotalRow(), group => levels.Order(group, columns), MaxRows),
+            });
+    }
+
     private void DrawRewards(Snapshot snap)
     {
         var rewards = snap.Rewards;
@@ -2296,64 +2260,31 @@ public sealed class LedgerWindow : Window
                 + rewards.Lines.Count.ToString(CultureInfo.InvariantCulture) + " entries. Narrow the days shown to see others.");
         }
 
-        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
-        if (!ImGui.BeginTable("lgt-ledger-rewards", 5, flags, TableSize(80f)))
+        _rewardsTable.Draw(rewards.Items, item =>
         {
-            return;
-        }
-
-        try
-        {
-            ImGui.TableSetupScrollFreeze(0, 1);
-            ImGui.TableSetupColumn("Group");
-            ImGui.TableSetupColumn("Time");
-            ImGui.TableSetupColumn("Gil");
-            ImGui.TableSetupColumn("Message");
-            ImGui.TableSetupColumn("##actions");
-            DrawHeaders(RewardHeaderTips);
-
-            RewardGroup? current = null;
-            foreach (var line in rewards.Lines.Take(MaxRows))
+            if (item.Line is not { } line)
             {
-                if (current != line.Row.Group)
-                {
-                    current = line.Row.Group;
-                    DrawRewardSubtotal(rewards.View.Groups.First(g => g.Group == line.Row.Group));
-                }
-
-                ImGui.PushID(line.Row.Entry.Id.ToString());
-                try
-                {
-                    ImGui.TableNextRow();
-                    ImGui.TableNextColumn();
-                    FullText(line.Group);
-                    ImGui.TableNextColumn();
-                    ImGui.TextUnformatted(line.Time);
-                    ImGui.TableNextColumn();
-                    ImGui.TextUnformatted(line.Gil);
-                    ImGui.TableNextColumn();
-                    FullText(line.Message);
-                    ImGui.TableNextColumn();
-                    DrawActions(snap, line.Row.Entry);
-                }
-                finally
-                {
-                    ImGui.PopID();
-                }
+                DrawRewardSubtotal(item.Total);
+                return;
             }
-        }
-        finally
-        {
-            ImGui.EndTable();
-        }
+
+            ImGui.TableSetColumnIndex(0);
+            FullText(line.Group);
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(line.Time);
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(line.Gil);
+            ImGui.TableNextColumn();
+            FullText(line.Message);
+            ImGui.TableNextColumn();
+            DrawActions(snap, line.Row.Entry);
+        });
     }
 
     // The row that starts a reward group: its name, its entry count and its gil.
     private static void DrawRewardSubtotal(RewardGroupTotal total)
     {
-        ImGui.TableNextRow();
-        ImGui.TableNextColumn();
+        ImGui.TableSetColumnIndex(0);
         ImGui.TextColored(InferredColor, RewardGroups.Name(total.Group));
         Tip.Last(LedgerTips.RewardGroupRow);
         ImGui.TableNextColumn();
@@ -2362,6 +2293,40 @@ public sealed class LedgerWindow : Window
         ImGui.TableNextColumn();
         ImGui.TextUnformatted(LedgerWindowText.SignedGil(total.Gil));
         Tip.Last(LedgerTips.RewardGroupRow);
+    }
+
+    private static string RetainerName(RetainerLine line) =>
+        line.Row.Unsure ? line.Row.DisplayName + RetainerGilView.UnsureSuffix : line.Row.DisplayName;
+
+    // The Total row is the table's footer: it sits after the last row, never sorts and never counts as a row.
+    private SortableTable<RetainerLine> BuildRetainersTable() => new(
+        "lgt-ledger-retainers",
+        new[]
+        {
+            new TableColumn<RetainerLine>("Retainer", l => TextKey(RetainerName(l)), SortTip(RetainerTips.ColRetainer)),
+            new TableColumn<RetainerLine>("Gil", l => l.Row.Gil, SortTip(RetainerTips.ColGil), preferDescending: true),
+            new TableColumn<RetainerLine>("Listings", l => l.Row.ListingCount, SortTip(RetainerTips.ColListings + "\n" + RetainerTips.SalesPriceCheck), preferDescending: true),
+            new TableColumn<RetainerLine>("Last seen", l => l.Row.LastSeen, SortTip(RetainerTips.ColLastSeen), preferDescending: true),
+        },
+        options: LedgerTable<RetainerLine>(() => TableSize(80f), footer: DrawRetainerTotal));
+
+    private void DrawRetainerTotal()
+    {
+        if (_snap?.Retainers is not { } list)
+        {
+            return;
+        }
+
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(LedgerWindowText.RetainersTotalLabel);
+        Tip.Last(RetainerTips.TotalRow);
+        ImGui.TableNextColumn();
+        RightText(UiText.GilText(list.TotalGil));
+        Tip.Last(RetainerTips.TotalRow);
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(list.TotalListings.ToString(CultureInfo.InvariantCulture));
+        Tip.Last(RetainerTips.TotalListings);
     }
 
     private void DrawRetainers(Snapshot snap)
@@ -2377,64 +2342,32 @@ public sealed class LedgerWindow : Window
         // The rows are the logged-in character's, whichever ledger is picked, so forgetting is offered only while the two are
         // the same and that ledger can be written.
         var canForget = _forgetRetainer is not null && !snap.ReadOnly && snap.Character.Equals(_currentCharacter());
-        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.SizingFixedFit
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollX | ImGuiTableFlags.ScrollY;
-        if (!ImGui.BeginTable("lgt-ledger-retainers", 4, flags, TableSize(80f)))
-        {
-            return;
-        }
+        _retainersTable.Draw(list.Lines, line => DrawRetainerRow(line, canForget));
+        DrawForgetQuestion(canForget);
+    }
 
+    private void DrawRetainerRow(RetainerLine line, bool canForget)
+    {
+        ImGui.TableSetColumnIndex(0);
+        var name = RetainerName(line);
+        ImGui.PushID(line.Row.RetainerKey.ToString());
         try
         {
-            ImGui.TableSetupScrollFreeze(0, 1);
-            foreach (var h in new[] { "Retainer", "Gil", "Listings", "Last seen" })
-            {
-                ImGui.TableSetupColumn(h);
-            }
-
-            DrawHeaders(RetainerHeaderTips);
-            foreach (var line in list.Lines)
-            {
-                ImGui.TableNextRow();
-                ImGui.TableNextColumn();
-                var name = line.Row.Unsure ? line.Row.DisplayName + RetainerGilView.UnsureSuffix : line.Row.DisplayName;
-                ImGui.PushID(line.Row.RetainerKey.ToString());
-                try
-                {
-                    ImGui.Selectable(name);
-                    Tip.Last(line.Row.Unsure ? RetainerTips.UnsureRow + "\n" + RetainerTips.RetainerRowHint : RetainerTips.RetainerRowHint);
-                    DrawRetainerMenu(line, name, canForget);
-                }
-                finally
-                {
-                    ImGui.PopID();
-                }
-
-                ImGui.TableNextColumn();
-                RightText(UiText.GilText(line.Row.Gil));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(line.Row.ListingCount.ToString(CultureInfo.InvariantCulture));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(line.Ago);
-            }
-
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn();
-            ImGui.TextUnformatted(LedgerWindowText.RetainersTotalLabel);
-            Tip.Last(RetainerTips.TotalRow);
-            ImGui.TableNextColumn();
-            RightText(UiText.GilText(list.TotalGil));
-            Tip.Last(RetainerTips.TotalRow);
-            ImGui.TableNextColumn();
-            ImGui.TextUnformatted(list.TotalListings.ToString(CultureInfo.InvariantCulture));
-            Tip.Last(RetainerTips.TotalListings);
+            ImGui.Selectable(name);
+            Tip.Last(line.Row.Unsure ? RetainerTips.UnsureRow + "\n" + RetainerTips.RetainerRowHint : RetainerTips.RetainerRowHint);
+            DrawRetainerMenu(line, name, canForget);
         }
         finally
         {
-            ImGui.EndTable();
+            ImGui.PopID();
         }
 
-        DrawForgetQuestion(canForget);
+        ImGui.TableNextColumn();
+        RightText(UiText.GilText(line.Row.Gil));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(line.Row.ListingCount.ToString(CultureInfo.InvariantCulture));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(line.Ago);
     }
 
     // OI-151: the right-click menu of a retainer row. It only asks; nothing is removed until the question is answered.
@@ -2532,7 +2465,7 @@ public sealed class LedgerWindow : Window
 
     private sealed record RetainerList(IReadOnlyList<RetainerLine> Lines, long TotalGil, int TotalListings);
 
-    private sealed record EntryRow(LedgerEntry Entry, string ItemText, string Market, string Notes);
+    private sealed record EntryRow(LedgerEntry Entry, string ItemText, string Market, string Notes, string What, long? Median);
 
     private sealed record Snapshot(
         CharacterKey Character,
@@ -2558,5 +2491,11 @@ public sealed class LedgerWindow : Window
 
     private sealed record RewardLine(RewardRow Row, string Time, string Group, string Gil, string Message);
 
-    private sealed record RewardList(IReadOnlyList<RewardLine> Lines, RewardsView View);
+    // One row of the Rewards table: a reward line, or (Line null) the subtotal row of its group. Total is the group's subtotal either way.
+    private sealed record RewardItem(RewardGroup Group, RewardLine? Line, RewardGroupTotal Total)
+    {
+        public RewardItem SubtotalRow() => this with { Line = null };
+    }
+
+    private sealed record RewardList(IReadOnlyList<RewardLine> Lines, RewardsView View, IReadOnlyList<RewardItem> Items);
 }

@@ -71,16 +71,16 @@ public static class GilTrackerTips
         "Profit on crafted items sold in this range: sale price after tax, minus what the materials cost you. Unsold crafts and unpriced materials are left out.";
 
     /// <summary>The Date column of the recent entries table.</summary>
-    public const string ColumnDate = "When the entry happened, in your local time.";
+    public const string ColumnDate = "When the entry happened, in your local time. Click to sort.";
 
     /// <summary>The Entry column of the recent entries table.</summary>
-    public const string ColumnEntry = "What happened, such as an item bought, sold or crafted, or a plain change in your gil.";
+    public const string ColumnEntry = "What happened, such as an item bought, sold or crafted, or a plain change in your gil. Click to sort.";
 
     /// <summary>The Made column of the recent entries table.</summary>
-    public const string ColumnMade = "The gil this entry brought in. Empty when it brought in none.";
+    public const string ColumnMade = "The gil this entry brought in. Empty when it brought in none. Click to sort.";
 
     /// <summary>The Spent column of the recent entries table.</summary>
-    public const string ColumnSpent = "The gil this entry took out. Empty when it took out none.";
+    public const string ColumnSpent = "The gil this entry took out. Empty when it took out none. Click to sort.";
 
     /// <summary>The Open ledger footer button.</summary>
     public const string OpenLedger = "Opens the full ledger, where you can look through every entry and fix or add your own.";

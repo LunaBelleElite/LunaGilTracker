@@ -72,6 +72,8 @@ button on the ledger window saves one file on the first and imports it on the se
 then the other way round, so both ledgers match. It shows what it would change and
 makes a safety copy first. It doesn't sync retainers' records, settings or the watch list.
 
+Every table sorts when you click a column heading: a second click reverses it and a third goes back to the usual order.
+The price watch list and the ledger's Entries tab remember their sort.
 In the ledger you pick which columns show. Point at a sale of several items, or
 at text that's cut off, to read all of it.
 

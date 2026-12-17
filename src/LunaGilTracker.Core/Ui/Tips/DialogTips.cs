@@ -54,26 +54,31 @@ public static class DialogTips
     public const string PastGraph = "Each dot is a day's price per unit, in gil, picked in Show. A triangle is far off the rest. The line runs on across days with no stored sales. Hover for a day.";
 
     /// <summary>Past sales Date column.</summary>
-    public const string PastColDate = "The day of the sales. Days follow UTC (world clock time), not your local time. Today's row can still change.";
+    // Superseded 2026-12-16 (1.13.0.0): was "The day of the sales. Days follow UTC (world clock time), not your local time. Today's row can still change." (shortened so the tip plus the sort hint fits 160)
+    public const string PastColDate = "The day of the sales, in UTC (world clock) not your local time. Today's row can still change.";
 
     /// <summary>Past sales Quality column.</summary>
     public const string PastColQuality = "HQ or NQ. High quality and normal quality sales are kept apart.";
 
     /// <summary>Past sales Low column.</summary>
-    public const string PastColLow = "The cheapest sale that day, per unit, in gil. Prices wildly off that day's middle may be left out.";
+    // Superseded 2026-12-16 (1.13.0.0): was "... Prices wildly off that day's middle may be left out." (shortened so the tip plus the sort hint fits 160)
+    public const string PastColLow = "The cheapest sale that day, per unit, in gil. Prices far off the middle may be left out.";
 
     /// <summary>Past sales Median column.</summary>
     // Superseded 2026-12-16 (1.12.0.0): was "The middle sale price that day, per unit, in gil." (the table now combines the worlds of your reach)
-    public const string PastColMedian = "The middle sale price that day, per unit, in gil. Across several worlds it is worked out from each world's middle price.";
+    // Superseded 2026-12-16 (1.13.0.0): was "The middle sale price that day, per unit, in gil. Across several worlds it is worked out from each world's middle price." (shortened so the tip plus the sort hint fits 160)
+    public const string PastColMedian = "The middle sale price that day, per unit in gil. Across worlds: from each world's middle price.";
 
     /// <summary>Past sales High column.</summary>
-    public const string PastColHigh = "The most expensive sale that day, per unit, in gil. Prices wildly off that day's middle may be left out.";
+    // Superseded 2026-12-16 (1.13.0.0): was "... Prices wildly off that day's middle may be left out." (shortened so the tip plus the sort hint fits 160)
+    public const string PastColHigh = "The most expensive sale that day, per unit, in gil. Prices far off the middle may be left out.";
 
     /// <summary>Past sales Sales column.</summary>
     public const string PastColSales = "How many separate sales that day's figures cover.";
 
     /// <summary>Added under every past sales column tip (1.12.1.0): the headers sort the table.</summary>
-    public const string PastColSortHint = "Click to sort by this column. Click again to reverse, a third time for newest first.";
+    // Superseded 2026-12-16 (1.13.0.0): was "Click to sort by this column. Click again to reverse, a third time for newest first." (shortened so the History tips fit 160 as shown)
+    public const string PastColSortHint = "Click to sort, again to reverse, a third time for newest first.";
 
     /// <summary>Past sales Units column.</summary>
     public const string PastColUnits = "How many items those sales moved, counting every item in a stack.";

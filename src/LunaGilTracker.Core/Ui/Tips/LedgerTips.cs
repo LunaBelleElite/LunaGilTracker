@@ -110,7 +110,7 @@ public static class LedgerTips
     /// <summary>The # column of the Entries tab.</summary>
     public const string ColEntryNumber = "The entry's number, counted from the first entry recorded. It stays the same when edited, deleted or restored; a new entry gets a higher number.";
 
-    /// <summary>Added to the end of each Entries column heading tip.</summary>
+    /// <summary>Added to the end of each sortable column heading tip: the Entries table and, since 1.13.0.0, the other Ledger tables.</summary>
     public const string HeaderSortHint = "Click to sort.";
 
     /// <summary>The Columns button above the Entries table.</summary>
@@ -401,7 +401,8 @@ public static class LedgerTips
     public const string CraftedValueBound = "Some costs are missing (no market price that day, or a craft with several products), so cost may be higher and profit lower than shown.";
 
     /// <summary>The two crafted columns of the By item tab.</summary>
-    public const string ItemCrafted = "Only your crafted items, oldest sold first. Profit is sale gil after tax minus material cost; gathered materials count as free here. See Crafted profit.";
+    // Superseded 2026-12-16 (1.13.0.0): was "Only your crafted items, oldest sold first. Profit is sale gil after tax minus material cost; gathered materials count as free here. See Crafted profit." (152; too long with the sort hint)
+    public const string ItemCrafted = "Only crafted items, oldest sold first. Profit is sale gil after tax minus material cost; gathered materials are free. See Crafted profit.";
 
     /// <summary>The gil profit figures.</summary>
     public const string CraftedGilProfit = "Counts only materials you bought, at your average price. Gathered materials cost nothing.";

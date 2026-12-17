@@ -14,6 +14,7 @@ using LunaGilTracker.Core.Theme;
 using LunaGilTracker.Core.Ui;
 using LunaGilTracker.Core.Ui.Tips;
 using LunaGilTracker.Windows.Theme;
+using LunaPluginsLibrary.Tables;
 using LunaPluginsLibrary.Ui;
 
 namespace LunaGilTracker.Windows;
@@ -73,6 +74,7 @@ public sealed class GilTrackerWindow : Window
     private Loaded? _data;
     private bool _loadFailed;
     private bool _failureLogged;
+    private readonly SortableTable<RecentRow> _recentTable;
 
     /// <summary>Creates the window, closed.</summary>
     /// <param name="store">The ledger store, read only here, as the ledger window reads it.</param>
@@ -123,6 +125,25 @@ public sealed class GilTrackerWindow : Window
         _openSettings = openSettings;
         _getRetainers = getRetainers;
         _getSettings = getSettings;
+
+        // Newest first is the natural order and what shows until a header is clicked; a third click on a header returns to it.
+        // Made and Spent sort on the amount (Spent as a positive number), so their first click is biggest first.
+        _recentTable = new SortableTable<RecentRow>("##gilRecent",
+            new[]
+            {
+                new TableColumn<RecentRow>("Date", r => r.At, GilTrackerTips.ColumnDate, columnWidth: 120f, fixedWidth: true, preferDescending: true),
+                new TableColumn<RecentRow>("Entry", r => r.Entry, GilTrackerTips.ColumnEntry),
+                new TableColumn<RecentRow>("Made", r => r.GilDelta is > 0 ? r.GilDelta : null, GilTrackerTips.ColumnMade, columnWidth: 110f, fixedWidth: true, preferDescending: true),
+                new TableColumn<RecentRow>("Spent", r => r.GilDelta is < 0 ? -r.GilDelta : null, GilTrackerTips.ColumnSpent, columnWidth: 110f, fixedWidth: true, preferDescending: true),
+            },
+            options: new SortableTableOptions<RecentRow>
+            {
+                TableFlags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollY,
+                FreezeRows = 1,
+                AllowUnsorted = true,
+                WidthScale = () => ImGuiHelpers.GlobalScale,
+                OuterSizeProvider = RecentSize,
+            });
 
         Size = new Vector2(760, 520);
         SizeCondition = ImGuiCond.FirstUseEver;
@@ -321,7 +342,7 @@ public sealed class GilTrackerWindow : Window
                 : LedgerWindowText.Kind(e.Kind);
         var date = GilFrontPage.DateText(e.At, now, _zone);
         var items = ItemListPopup.Build(date, e, c => LedgerWindowText.ItemLineText(_names, c));
-        return new RecentRow(date, text, e.GilDelta, items);
+        return new RecentRow(date, text, e.GilDelta, items, e.At);
     }
 
     private void Change(CharacterKey character, GilRange range, GilBucket bucket, GilViewKind view)
@@ -509,7 +530,6 @@ public sealed class GilTrackerWindow : Window
 
     private void DrawRecent(Loaded data)
     {
-        var s = ImGuiHelpers.GlobalScale;
         ImGui.TextUnformatted("Recent entries");
         if (data.Recent.Count == 0)
         {
@@ -517,68 +537,46 @@ public sealed class GilTrackerWindow : Window
             return;
         }
 
+        _recentTable.Draw(data.Recent, DrawRecentRow);
+    }
+
+    // The table fills the room above the footer buttons, at least 80 points tall; read every frame, just before the table starts.
+    private static Vector2 RecentSize()
+    {
+        var s = ImGuiHelpers.GlobalScale;
         var footer = ImGui.GetFrameHeightWithSpacing() + (6f * s);
-        var height = Math.Max(ImGui.GetContentRegionAvail().Y - footer, 80f * s);
-        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.Resizable
-            | ImGuiTableFlags.ScrollY;
-        if (!ImGui.BeginTable("##gilRecent", 4, flags, new Vector2(0f, height)))
-        {
-            return;
-        }
+        return new Vector2(0f, Math.Max(ImGui.GetContentRegionAvail().Y - footer, 80f * s));
+    }
 
-        try
+    private void DrawRecentRow(RecentRow row)
+    {
+        ImGui.TableSetColumnIndex(0);
+        ImGui.TextUnformatted(row.Date);
+        ImGui.TableNextColumn();
+        var cut = ImGui.CalcTextSize(row.Entry).X > ImGui.GetContentRegionAvail().X;
+        ImGui.TextUnformatted(row.Entry);
+        if (ImGui.IsItemHovered())
         {
-            ImGui.TableSetupScrollFreeze(0, 1);
-            ImGui.TableSetupColumn("Date", ImGuiTableColumnFlags.WidthFixed, 120f * s);
-            ImGui.TableSetupColumn("Entry", ImGuiTableColumnFlags.WidthStretch);
-            ImGui.TableSetupColumn("Made", ImGuiTableColumnFlags.WidthFixed, 110f * s);
-            ImGui.TableSetupColumn("Spent", ImGuiTableColumnFlags.WidthFixed, 110f * s);
-            ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
-            string[] heads = { "Date", "Entry", "Made", "Spent" };
-            string[] headTips = { GilTrackerTips.ColumnDate, GilTrackerTips.ColumnEntry, GilTrackerTips.ColumnMade, GilTrackerTips.ColumnSpent };
-            for (var c = 0; c < heads.Length; c++)
+            if (row.Items is not null)
             {
-                ImGui.TableSetColumnIndex(c);
-                ImGui.TableHeader(heads[c]);
-                Tip.Last(headTips[c]);
+                ItemListTooltip.Show(row.Items, null);
             }
-
-            foreach (var row in data.Recent)
+            else if (cut)
             {
-                ImGui.TableNextRow();
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(row.Date);
-                ImGui.TableNextColumn();
-                var cut = ImGui.CalcTextSize(row.Entry).X > ImGui.GetContentRegionAvail().X;
-                ImGui.TextUnformatted(row.Entry);
-                if (ImGui.IsItemHovered())
-                {
-                    if (row.Items is not null)
-                    {
-                        ItemListTooltip.Show(row.Items, null);
-                    }
-                    else if (cut)
-                    {
-                        Tip.Show(row.Entry);
-                    }
-                }
-
-                ImGui.TableNextColumn();
-                if (row.GilDelta is > 0)
-                {
-                    LedgerDraw.MoneyRight(row.GilDelta.Value, _theme);
-                }
-
-                ImGui.TableNextColumn();
-                if (row.GilDelta is < 0)
-                {
-                    LedgerDraw.MoneyRight(row.GilDelta.Value, _theme);
-                }
+                Tip.Show(row.Entry);
             }
         }
-        finally
+
+        ImGui.TableNextColumn();
+        if (row.GilDelta is > 0)
         {
-            ImGui.EndTable();
+            LedgerDraw.MoneyRight(row.GilDelta.Value, _theme);
+        }
+
+        ImGui.TableNextColumn();
+        if (row.GilDelta is < 0)
+        {
+            LedgerDraw.MoneyRight(row.GilDelta.Value, _theme);
         }
     }
 
@@ -613,5 +611,5 @@ public sealed class GilTrackerWindow : Window
         bool RetainersKnown,
         int RetainerCount);
 
-    private sealed record RecentRow(string Date, string Entry, long? GilDelta, ItemPopup? Items);
+    private sealed record RecentRow(string Date, string Entry, long? GilDelta, ItemPopup? Items, DateTimeOffset At);
 }

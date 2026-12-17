@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.13.0.0 - 2026-12-16
+
+- New: every table in the plugin now sorts when you click a column heading, and every heading has a tip. This covers the front page's recent entries, the price watch list, the Prices Across Worlds tables, the history window, the entry editor's history, and every Ledger tab. The first click sorts (dates, gil amounts and counts start with the biggest or latest), a second click reverses it, and a third goes back to the table's usual order. The Prices Across Worlds table always keeps a sort, so it has no third click.
+- The "All worlds" and "Total" rows stay at the bottom and do not sort, and button columns do not sort.
+- On the Rewards tab the group subtotals stay: rewards sort inside each group, and sorting by Group moves whole groups with their subtotals.
+- Sorting is not remembered, except on the watch list and the Ledger Entries tab, which keep theirs. Your old settings still load.
+- Changed: worlds that tie in the Prices Across Worlds table now stay in the order they came, with your home world first.
+- Note: the widths and sort the game remembered for the old tables may be forgotten once.
+- The watch list and the Entries tab put your saved sort back on their first draw if the game's own remembered sort differed.
+- Headings on the Prices Across Worlds day table and the entry editor's history, and most watch list headings, now say "Click to sort."; a few long tips were shortened.
+
 ## 1.12.1.0 - 2026-12-16
 
 - New: in an item's history window you can click a column heading (Date, Quality, Low, Median, High, Sales or Units) to sort the table by it. The first click puts the biggest or latest first and shows a small arrow on the heading; a second click reverses it; a third goes back to the usual order (newest day first, normal quality before high quality). Days that tie keep the usual order. The sort is not remembered, and the graphs never change. Pointing at a heading tells you this.

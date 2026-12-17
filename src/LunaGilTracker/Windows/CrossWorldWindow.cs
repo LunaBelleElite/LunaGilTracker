@@ -11,6 +11,7 @@ using LunaGilTracker.Core.Theme;
 using LunaGilTracker.Core.Ui;
 using LunaGilTracker.Core.Ui.Tips;
 using LunaGilTracker.Windows.Theme;
+using LunaPluginsLibrary.Tables;
 using LunaPluginsLibrary.Ui;
 
 namespace LunaGilTracker.Windows;
@@ -57,10 +58,8 @@ public sealed class CrossWorldWindow : Window
     private readonly Func<ThemeSettings>? _getTheme;
     private IDisposable? _style;
     private CrossWorldTable? _table;
-    private IReadOnlyList<CrossWorldRow> _sortedRows = Array.Empty<CrossWorldRow>();
-    private CrossWorldColumn _sortColumn = CrossWorldSort.DefaultColumn;
-    private bool _sortDescending;
-    private bool _resort = true;
+    private readonly SortableTable<CrossWorldRow> _worldTable;
+    private readonly SortableTable<TrendDay> _dayTable;
     private TrendResult? _trend;
     private IReadOnlyList<WorldRecord> _worlds = Array.Empty<WorldRecord>();
     private float[] _plot = Array.Empty<float>();
@@ -92,6 +91,44 @@ public sealed class CrossWorldWindow : Window
         _zone = zone;
         _log = log;
         _getTheme = getTheme;
+
+        // Sortable: click a header to sort, click again to reverse. The sort lasts while the plugin runs and is not saved.
+        // Starts on Lowest listing, low to high, as before; no column asks for high to low, so every first click is low to high.
+        // The rows list is the query's own (a new one per recompute), so the table sorts once per recompute and not per frame.
+        _worldTable = new SortableTable<CrossWorldRow>("lgt-crossworld",
+            new[]
+            {
+                new TableColumn<CrossWorldRow>("World", r => r.World.Name, PriceTips.CwHeaderWorld),
+                new TableColumn<CrossWorldRow>("Lowest listing", r => r.LowestListing, PriceTips.Lowest),
+                new TableColumn<CrossWorldRow>("Last sale", r => r.LastSalePrice, PriceTips.LastSale),
+                new TableColumn<CrossWorldRow>("Median", r => r.Median, PriceTips.Median),
+                new TableColumn<CrossWorldRow>("Sales/day", r => r.SalesPerDay, PriceTips.SalesPerDay),
+                new TableColumn<CrossWorldRow>("Coverage / data age", r => r.DataAge, PriceTips.Coverage),
+            },
+            new TableSortChoice(1, false),
+            options: new SortableTableOptions<CrossWorldRow> { DrawFooter = DrawAllRowFooter });
+
+        static string SortTip(string columnTip) => columnTip + " " + LedgerTips.HeaderSortHint;
+
+        // The days come newest first, which is the order shown until a header is clicked; a third click goes back to it.
+        _dayTable = new SortableTable<TrendDay>("lgt-crossworld-days",
+            new[]
+            {
+                new TableColumn<TrendDay>("Date", d => d.Day, SortTip(PriceTips.DayDate)),
+                new TableColumn<TrendDay>("Low", d => d.Low, SortTip(PriceTips.DayLow)),
+                new TableColumn<TrendDay>("Median", d => d.Median, SortTip(PriceTips.DayMedian)),
+                new TableColumn<TrendDay>("High", d => d.High, SortTip(PriceTips.DayHigh)),
+                new TableColumn<TrendDay>("Sales", d => d.Sales, SortTip(PriceTips.DaySales)),
+                new TableColumn<TrendDay>("Units", d => d.Units, SortTip(PriceTips.DayUnits)),
+                new TableColumn<TrendDay>("Source", d => d.SourceText, SortTip(PriceTips.DaySource)),
+            },
+            options: new SortableTableOptions<TrendDay>
+            {
+                TableFlags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable,
+                FreezeRows = 1,
+                AllowUnsorted = true,
+            });
+
         Size = new Vector2(760, 620);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(480, 300), MaximumSize = new Vector2(4000, 4000) };
@@ -147,8 +184,6 @@ public sealed class CrossWorldWindow : Window
         _dirty = false;
         // Cleared first, so a failing read leaves a blank view and not the previous item's figures under this item's title.
         _table = null;
-        _resort = true;
-        _sortedRows = Array.Empty<CrossWorldRow>();
         _trend = null;
         _plot = Array.Empty<float>();
         var now = _now();
@@ -222,73 +257,22 @@ public sealed class CrossWorldWindow : Window
 
     private void DrawTable(CrossWorldTable table)
     {
-        // Sortable: click a header to sort, click again to reverse. The sort lasts while the plugin runs and is not saved.
-        const ImGuiTableFlags flags = ImGuiTableFlags.Sortable | ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders
-            | ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.Resizable;
-        if (!ImGui.BeginTable("lgt-crossworld", 6, flags))
-        {
-            return;
-        }
-
-        try
-        {
-            ImGui.TableSetupColumn("World", ImGuiTableColumnFlags.None, 0f, (uint)CrossWorldColumn.World);
-            ImGui.TableSetupColumn("Lowest listing", ImGuiTableColumnFlags.DefaultSort, 0f, (uint)CrossWorldColumn.Lowest);
-            ImGui.TableSetupColumn("Last sale", ImGuiTableColumnFlags.None, 0f, (uint)CrossWorldColumn.LastSale);
-            ImGui.TableSetupColumn("Median", ImGuiTableColumnFlags.None, 0f, (uint)CrossWorldColumn.Median);
-            ImGui.TableSetupColumn("Sales/day", ImGuiTableColumnFlags.None, 0f, (uint)CrossWorldColumn.SalesPerDay);
-            ImGui.TableSetupColumn("Coverage / data age", ImGuiTableColumnFlags.None, 0f, (uint)CrossWorldColumn.DataAge);
-            DrawHeaderRow(TableHeaderTips);
-            ApplySortSpecs(table);
-
-            foreach (var r in _sortedRows)
-            {
-                DrawRow(r);
-            }
-
-            DrawAllRow(table.All);
-        }
-        finally
-        {
-            ImGui.EndTable();
-        }
-
+        _worldTable.Draw(table.Rows, DrawRow);
         ImGui.TextDisabled("The median in the All worlds row is " + TrendBuilder.CombinedMedianLabel + ".");
     }
 
-    // Reads the header clicks. The rows are re-sorted when the choice changes and when the table was rebuilt (Recompute sets
-    // _resort), never every frame.
-    private void ApplySortSpecs(CrossWorldTable table)
+    // The pinned "All worlds" row: drawn after the sorted rows by the table, never sorted. _table is the table being drawn.
+    private void DrawAllRowFooter()
     {
-        var specs = ImGui.TableGetSortSpecs();
-        var changed = false;
-        if (!specs.IsNull && specs.SpecsDirty)
+        if (_table is not null)
         {
-            specs.SpecsDirty = false;
-            if (specs.SpecsCount > 0)
-            {
-                var first = specs.Specs;
-                var column = (CrossWorldColumn)first.ColumnUserID;
-                if (Enum.IsDefined(column))
-                {
-                    _sortColumn = column;
-                    _sortDescending = first.SortDirection == ImGuiSortDirection.Descending;
-                    changed = true;
-                }
-            }
-        }
-
-        if (changed || _resort)
-        {
-            _resort = false;
-            _sortedRows = CrossWorldSort.Sort(table.Rows, _sortColumn, _sortDescending);
+            DrawAllRow(_table.All);
         }
     }
 
     private void DrawRow(CrossWorldRow r)
     {
-        ImGui.TableNextRow();
-        ImGui.TableNextColumn();
+        ImGui.TableSetColumnIndex(0);
         var name = r.IsHome ? r.World.Name + " (home)" : r.World.Name;
         if (r.Status != WorldRowStatus.HasData)
         {
@@ -433,98 +417,40 @@ public sealed class CrossWorldWindow : Window
 
     private void DrawDays(TrendResult trend)
     {
-        const ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.ScrollY
-            | ImGuiTableFlags.Resizable;
-        if (!ImGui.BeginTable("lgt-crossworld-days", 7, flags))
-        {
-            return;
-        }
-
-        try
-        {
-            ImGui.TableSetupColumn("Date");
-            ImGui.TableSetupColumn("Low");
-            ImGui.TableSetupColumn("Median");
-            ImGui.TableSetupColumn("High");
-            ImGui.TableSetupColumn("Sales");
-            ImGui.TableSetupColumn("Units");
-            ImGui.TableSetupColumn("Source");
-            ImGui.TableSetupScrollFreeze(0, 1);
-            DrawHeaderRow(DayHeaderTips);
-
-            foreach (var d in trend.Days)
-            {
-                ImGui.TableNextRow();
-                if (d.IsLowest)
-                {
-                    ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(LowColor));
-                }
-                else if (d.IsHighest)
-                {
-                    ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(HighColor));
-                }
-
-                ImGui.TableNextColumn();
-                var date = d.LocalLabel + (d.IsLowest ? " (lowest)" : d.IsHighest ? " (highest)" : string.Empty);
-                ImGui.TextUnformatted(date);
-                if (ImGui.IsItemHovered())
-                {
-                    Tip.Show(d.SpanText + (d.IsLowest ? "\n" + PriceTips.LowestRow : d.IsHighest ? "\n" + PriceTips.HighestRow : string.Empty));
-                }
-
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(UiText.GilText(d.Low));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(UiText.GilText(d.Median));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(UiText.GilText(d.High));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(d.Sales.ToString(CultureInfo.InvariantCulture));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(d.Units.ToString(CultureInfo.InvariantCulture));
-                ImGui.TableNextColumn();
-                ImGui.TextUnformatted(d.IsPartial ? d.SourceText + ", partial" : d.SourceText);
-            }
-        }
-        finally
-        {
-            ImGui.EndTable();
-        }
+        _dayTable.Draw(trend.Days, DrawDay);
     }
 
-    private static readonly string[] TableHeaderTips =
+    private static void DrawDay(TrendDay d)
     {
-        PriceTips.CwHeaderWorld,
-        PriceTips.Lowest,
-        PriceTips.LastSale,
-        PriceTips.Median,
-        PriceTips.SalesPerDay,
-        PriceTips.Coverage,
-    };
-
-    private static readonly string[] DayHeaderTips =
-    {
-        PriceTips.DayDate,
-        PriceTips.DayLow,
-        PriceTips.DayMedian,
-        PriceTips.DayHigh,
-        PriceTips.DaySales,
-        PriceTips.DayUnits,
-        PriceTips.DaySource,
-    };
-
-    // Draws the header row cell by cell, exactly as TableHeadersRow does, so each header can carry a tooltip.
-    private static void DrawHeaderRow(string[] tips)
-    {
-        ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
-        for (var i = 0; i < tips.Length; i++)
+        ImGui.TableSetColumnIndex(0);
+        if (d.IsLowest)
         {
-            ImGui.TableSetColumnIndex(i);
-            ImGui.PushID(i);
-            ImGui.TableHeader(ImGui.TableGetColumnName(i));
-            Tip.Last(tips[i]);
-            ImGui.PopID();
+            ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(LowColor));
         }
+        else if (d.IsHighest)
+        {
+            ImGui.TableSetBgColor(ImGuiTableBgTarget.RowBg0, ImGui.GetColorU32(HighColor));
+        }
+
+        var date = d.LocalLabel + (d.IsLowest ? " (lowest)" : d.IsHighest ? " (highest)" : string.Empty);
+        ImGui.TextUnformatted(date);
+        if (ImGui.IsItemHovered())
+        {
+            Tip.Show(d.SpanText + (d.IsLowest ? "\n" + PriceTips.LowestRow : d.IsHighest ? "\n" + PriceTips.HighestRow : string.Empty));
+        }
+
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(UiText.GilText(d.Low));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(UiText.GilText(d.Median));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(UiText.GilText(d.High));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(d.Sales.ToString(CultureInfo.InvariantCulture));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(d.Units.ToString(CultureInfo.InvariantCulture));
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(d.IsPartial ? d.SourceText + ", partial" : d.SourceText);
     }
 
     private static string PeriodTip(TrendPeriod period) => period switch

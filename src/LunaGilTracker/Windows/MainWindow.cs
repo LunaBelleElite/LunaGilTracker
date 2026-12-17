@@ -18,6 +18,7 @@ using LunaGilTracker.Core.Ui.Windows;
 using LunaGilTracker.Core.Universalis;
 using LunaGilTracker.Core.WatchList;
 using LunaGilTracker.Windows.Theme;
+using LunaPluginsLibrary.Tables;
 using LunaPluginsLibrary.Ui;
 
 namespace LunaGilTracker.Windows;
@@ -118,8 +119,11 @@ public sealed class MainWindow : Window, IDisposable
     private WatchEntry? _editEntry;
     private string _editTarget = string.Empty;
     private bool _openEditPopup;
-    private WatchColumn? _sortColumn;
-    private bool _sortDescending;
+    private readonly SortableTable<WatchRow> _table;
+    // 2026-12-16 (1.13.0.0): ImGui keeps its own copy of the sort, which the table can adopt on its first frame. _tableDrew is set by the
+    // table's footer callback (it runs only when the table really began); _tableSortChecked makes the saved-sort re-push happen once.
+    private bool _tableDrew;
+    private bool _tableSortChecked;
 
     /// <summary>Creates the window. Nothing is fetched here.</summary>
     /// <param name="check">The check-in service (the only path to the network).</param>
@@ -184,11 +188,19 @@ public sealed class MainWindow : Window, IDisposable
             _past.Completed += OnPastSalesCompleted;
         }
 
-        if (Enum.TryParse<WatchColumn>(settings.SortColumn, out var col) && Enum.IsDefined(col))
+        // 2026-12-16 (1.13.0.0): the watch list is a library SortableTable. The saved sort is a WatchColumn NAME; WatchSortMapping turns it
+        // into the DISPLAY index (the enum order is not the display order). An empty or unknown name starts in the natural (default) order.
+        _table = new SortableTable<WatchRow>("##watch2", WatchColumns(), null, null, new SortableTableOptions<WatchRow>
         {
-            _sortColumn = col;
-            _sortDescending = settings.SortDescending;
-        }
+            TableFlags = ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollY | ImGuiTableFlags.SizingStretchProp,
+            FreezeRows = 1,
+            AllowUnsorted = true,
+            StartLevels = WatchSortMapping.StartLevels(settings.SortColumn, settings.SortDescending),
+            ChangedLevels = SaveWatchSort,
+            DrawFooter = () => _tableDrew = true,
+            // A stable id (not the row position), so a re-sort while the right-click menu is open leaves it on its own row.
+            RowId = row => HashCode.Combine(row.Entry.ItemId, row.Entry.Quality, row.Entry.Scope),
+        });
 
         SizeConstraints = new WindowSizeConstraints { MinimumSize = new Vector2(640, 320), MaximumSize = new Vector2(4000, 4000) };
     }
@@ -365,7 +377,8 @@ public sealed class MainWindow : Window, IDisposable
         var rows = WatchRows.Build(
             reads, _names, now, home, Status, TimeSpan.FromHours(_settings.StaleAfterHours),
             PastNote, _sales, LogSalesFailure, WorldNameOf);
-        _rows = _sortColumn is { } c ? WatchSort.Sort(rows, c, _sortDescending) : WatchSort.Default(rows);
+        // The natural order; the table sorts a click on top of it (ties keep this order).
+        _rows = WatchSort.Default(rows);
     }
 
     private void LogSalesFailure(Exception ex)
@@ -1068,103 +1081,52 @@ public sealed class MainWindow : Window, IDisposable
 
     private void DrawTable()
     {
-        const ImGuiTableFlags flags = ImGuiTableFlags.Sortable | ImGuiTableFlags.RowBg | ImGuiTableFlags.Borders
-            | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollY | ImGuiTableFlags.SizingStretchProp;
-        if (!ImGui.BeginTable("##watch2", 9, flags))
+        _tableDrew = false;
+        _table.Draw(_rows, DrawRow);
+        RepushSavedSort();
+    }
+
+    // Once, after the first frame in which the table really drew: if it shows a different sort from the saved one (ImGui's own copy won on
+    // frame 1), push the saved one back. SetLevels calls no callback, so nothing is saved here and the settings keep naming the saved sort.
+    private void RepushSavedSort()
+    {
+        if (_tableSortChecked || !_tableDrew)
         {
             return;
         }
 
-        try
+        var saved = WatchSortMapping.StartLevels(_settings.SortColumn, _settings.SortDescending);
+        if (SavedSortRepush.ShouldRepush(false, true, _table.Levels, saved))
         {
-            ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch, 3f, (uint)WatchColumn.Item);
-            ImGui.TableSetupColumn("Target", ImGuiTableColumnFlags.None, 1f, (uint)WatchColumn.Target);
-            ImGui.TableSetupColumn("Current lowest", ImGuiTableColumnFlags.None, 1.6f, (uint)WatchColumn.Current);
-            ImGui.TableSetupColumn("Last sale", ImGuiTableColumnFlags.None, 1.5f, (uint)WatchColumn.LastSale);
-            ImGui.TableSetupColumn("Sales/day", ImGuiTableColumnFlags.None, 0.8f, (uint)WatchColumn.SalesPerDay);
-            ImGui.TableSetupColumn("Typical", ImGuiTableColumnFlags.None, 1f, (uint)WatchColumn.Typical);
-            ImGui.TableSetupColumn("Flag", ImGuiTableColumnFlags.None, 1.6f, (uint)WatchColumn.Flag);
-            ImGui.TableSetupColumn("Data age", ImGuiTableColumnFlags.None, 0.9f, (uint)WatchColumn.DataAge);
-            ImGui.TableSetupColumn("Last checked", ImGuiTableColumnFlags.None, 1.1f, (uint)WatchColumn.LastChecked);
-            ImGui.TableSetupScrollFreeze(0, 1);
-            DrawHeaderRow();
-            ApplySortSpecs();
+            _table.SetLevels(saved);
+        }
 
-            foreach (var row in _rows)
-            {
-                ImGui.TableNextRow();
-                // A stable id (not the row position), so a re-sort while the right-click menu is open leaves it on its own row.
-                ImGui.PushID(HashCode.Combine(row.Entry.ItemId, row.Entry.Quality, row.Entry.Scope));
-                try
-                {
-                    DrawRow(row);
-                }
-                finally
-                {
-                    ImGui.PopID();
-                }
-            }
-        }
-        finally
-        {
-            ImGui.EndTable();
-        }
+        _tableSortChecked = true;
     }
 
-    private static readonly string[] HeaderTips =
+    // Columns in display order. The saved sort name maps to these indexes through WatchSortMapping.DisplayNames (keep the two in step).
+    // Each tip ends with the "Click to sort." hint, except Current lowest, Sales/day, Typical and Flag: their text plus the hint passes 160
+    // characters, and the hint is the part left off (the existing text is kept whole).
+    private static IReadOnlyList<TableColumn<WatchRow>> WatchColumns() => new[]
     {
-        PriceTips.HeaderItem,
-        PriceTips.HeaderTarget,
-        PriceTips.HeaderCurrent,
-        PriceTips.HeaderLastSale,
-        PriceTips.HeaderSalesPerDay,
-        PriceTips.HeaderTypical,
-        PriceTips.HeaderFlag,
-        PriceTips.HeaderDataAge,
-        PriceTips.HeaderLastChecked,
+        new TableColumn<WatchRow>("Item", r => r.Name, PriceTips.HeaderItem + " " + LedgerTips.HeaderSortHint, 3f),
+        new TableColumn<WatchRow>("Target", r => r.Target, PriceTips.HeaderTarget + " " + LedgerTips.HeaderSortHint, 1f),
+        new TableColumn<WatchRow>("Current lowest", r => r.Current, PriceTips.HeaderCurrent, 1.6f),
+        new TableColumn<WatchRow>("Last sale", r => r.LastSale, PriceTips.HeaderLastSale + " " + LedgerTips.HeaderSortHint, 1.5f),
+        new TableColumn<WatchRow>("Sales/day", r => r.SalesPerDay, PriceTips.HeaderSalesPerDay, 0.8f),
+        new TableColumn<WatchRow>("Typical", r => r.Typical, PriceTips.HeaderTypical, 1f),
+        new TableColumn<WatchRow>("Flag", r => r.IsFlagged ? 0 : 1, PriceTips.HeaderFlag, 1.6f),
+        new TableColumn<WatchRow>("Data age", r => r.DataAge, PriceTips.HeaderDataAge + " " + LedgerTips.HeaderSortHint, 0.9f),
+        new TableColumn<WatchRow>("Last checked", r => r.LastChecked, PriceTips.HeaderLastChecked + " " + LedgerTips.HeaderSortHint, 1.1f),
     };
 
-    // Draws the header row cell by cell, exactly as TableHeadersRow does, so each header can carry a tooltip.
-    private static void DrawHeaderRow()
+    // Called only when the player clicks a header. An empty name is the natural order (third click).
+    private void SaveWatchSort(TableSortLevels levels)
     {
-        ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
-        for (var i = 0; i < HeaderTips.Length; i++)
-        {
-            ImGui.TableSetColumnIndex(i);
-            ImGui.PushID(i);
-            ImGui.TableHeader(ImGui.TableGetColumnName(i));
-            Tip.Last(HeaderTips[i]);
-            ImGui.PopID();
-        }
-    }
-
-    private void ApplySortSpecs()
-    {
-        var specs = ImGui.TableGetSortSpecs();
-        if (specs.IsNull || !specs.SpecsDirty)
-        {
-            return;
-        }
-
-        specs.SpecsDirty = false;
-        if (specs.SpecsCount <= 0)
-        {
-            return;
-        }
-
-        var first = specs.Specs;
-        var column = (WatchColumn)first.ColumnUserID;
-        if (!Enum.IsDefined(column))
-        {
-            return;
-        }
-
-        _sortColumn = column;
-        _sortDescending = first.SortDirection == ImGuiSortDirection.Descending;
-        _settings.SortColumn = column.ToString();
-        _settings.SortDescending = _sortDescending;
+        var (name, descending) = WatchSortMapping.ToSettings(levels);
+        _settings.SortColumn = name;
+        _settings.SortDescending = descending;
         _saveSettings?.Invoke();
-        _dirty = true;
     }
 
     private void DrawRow(WatchRow row)

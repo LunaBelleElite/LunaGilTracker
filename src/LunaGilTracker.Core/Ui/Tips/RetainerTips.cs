@@ -7,13 +7,15 @@ public static class RetainerTips
     public const string TabRetainers = "This character's retainers at the last look. An unnamed one unseen for the days kept in settings is removed the next time retainers are updated.";
 
     /// <summary>The Retainer column.</summary>
-    public const string ColRetainer = "The retainer's name, or Unknown retainer if never read. An older row with no name is hidden and not counted when a newer row looks like the same retainer.";
+    // Superseded 2026-12-16 (1.13.0.0): was "The retainer's name, or Unknown retainer if never read. An older row with no name is hidden and not counted when a newer row looks like the same retainer." (154; too long with the sort hint)
+    public const string ColRetainer = "The retainer's name, or Unknown retainer if unread. An older unnamed row is hidden and not counted if a newer row looks like the same retainer.";
 
     /// <summary>The Gil column of the retainer list.</summary>
     public const string ColGil = "The retainer's gil at the last look that could read it. A dash means no gil has been read for this retainer yet.";
 
     /// <summary>The Listings column.</summary>
-    public const string ColListings = "How many listings (market slots in use) the retainer had at the last look.";
+    // Superseded 2026-12-16 (1.13.0.0): was "How many listings (market slots in use) the retainer had at the last look." (shortened so the header tip, with SalesPriceCheck and the sort hint, fits 160)
+    public const string ColListings = "Listings: market slots in use at the last look.";
 
     /// <summary>The Last seen column.</summary>
     public const string ColLastSeen = "How long ago the plugin last updated this retainer's gil and listings.";
@@ -24,7 +26,8 @@ public static class RetainerTips
     /// <summary>The note line above the retainer list: sales worked out from a retainer's listings are checked against the listed prices.</summary>
     // 2026-12-12 (ruling: only a rise far above the listed prices is refused), was: "... A gil rise that does not fit, after
     // market tax, is not recorded."
-    public const string SalesPriceCheck = "Sales worked out from a retainer's listings are checked against the listed prices. A gil rise far above them is not recorded as a sale.";
+    // Superseded 2026-12-16 (1.13.0.0): was "Sales worked out from a retainer's listings are checked against the listed prices. A gil rise far above them is not recorded as a sale." (the Listings header tip with the sort hint was 225)
+    public const string SalesPriceCheck = "Sales found from listings are checked against listed prices. A rise far above them is not a sale.";
 
     /// <summary>The "(unsure)" mark on a retainer row.</summary>
     public const string UnsureRow = "The plugin could not tell if this is the same retainer as another row, so it keeps both. Nothing is worked out from this row until the retainer is seen again.";
