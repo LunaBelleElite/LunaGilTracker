@@ -356,10 +356,12 @@ public static class BalanceSeries
     // visit has confirmed it. Before that the stored gil can be older than the sale, or the visit booked the rise itself.
     // OI-147 (2026-12-12, was: an unconfirmed message sale was never in it): it is also in it when every counted retainer's
     // gil was read after the sale (everySeenSince) and no visit has booked a rise itself since the sale was stamped.
+    // 2026-12-28: and once a visit has taken it off a rise (RetainerGilCounted), whatever else that visit booked.
     private static bool IsRetainerChange(LedgerEntry e, DateTimeOffset? everySeenSince, DateTimeOffset? lastBooked) =>
         e.Kind == LedgerKind.Transfer
         || (e.Venue == LedgerVenue.Retainer
             && !(e.Kind == LedgerKind.Sale && e.LogMessageId is not null && !e.Notes.Contains(LedgerNote.InventoryConfirmed)
+                && !e.Notes.Contains(LedgerNote.RetainerGilCounted)
                 && !(everySeenSince is { } since && e.At < since && !(lastBooked >= e.At))));
 
     // The window's first instant and the far end of the x axis. Data younger than the range starts the window at the first

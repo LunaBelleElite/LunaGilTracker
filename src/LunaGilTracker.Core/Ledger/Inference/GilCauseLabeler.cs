@@ -163,7 +163,8 @@ public sealed class GilCauseLabeler
 
     /// <summary>
     /// Whether a held message would label a change of exactly this amount at this time (late gil, 2026-12-13): labelling from
-    /// messages is on, and a held message of the same sign and exactly that amount lies within the explain window. Reads only.
+    /// messages is on, and a held message of the same sign and exactly that amount, or the two messages of a trade that gave and
+    /// received gil whose difference is that amount (2026-12-28), lie within the explain window. Reads only.
     /// </summary>
     /// <param name="signedAmount">The signed amount of the change.</param>
     /// <param name="at">When the change was seen.</param>
@@ -173,8 +174,15 @@ public sealed class GilCauseLabeler
         var settings = _settings();
         var sign = Math.Sign(signedAmount);
         var amount = Saturating.Abs(signedAmount);
-        return settings.LabelFromGameMessages && sign != 0 && _messages.Any(m =>
-            m.Row.Sign == sign && m.Amount == amount && Math.Abs((m.At - at).Ticks) <= settings.ExplainWindow.Ticks);
+        if (!settings.LabelFromGameMessages || sign == 0)
+        {
+            return false;
+        }
+
+        var near = _messages.Where(m => Math.Abs((m.At - at).Ticks) <= settings.ExplainWindow.Ticks).ToList();
+        return near.Any(m => m.Row.Sign == sign && m.Amount == amount)
+            || near.Where(g => g.Row.Cause == GilCause.HandOver)
+                .Any(g => near.Any(r => r.Row.Cause == GilCause.Receive && r.Amount!.Value - g.Amount!.Value == signedAmount));
     }
 
     /// <summary>
@@ -221,6 +229,12 @@ public sealed class GilCauseLabeler
         if (exact is not null)
         {
             return Consume(exact, delta, mismatch: false);
+        }
+
+        var trade = TwoWayTrade(delta, others, window);
+        if (trade is not null)
+        {
+            return trade;
         }
 
         // 2026-12-12 (the split leve payout): amounts that only add up together. Before this, one message for two readings
@@ -290,6 +304,43 @@ public sealed class GilCauseLabeler
         }
 
         return (messages, changes);
+    }
+
+    // 2026-12-28: a trade that gives and receives gil prints both messages but moves the purse once, by received minus given
+    // (either sign). The pair is shared out as two Trade parts.
+    private GilLabelDecision? TwoWayTrade(PendingGilChange delta, IReadOnlyList<PendingGilChange> others, TimeSpan window)
+    {
+        var taken = Reserve(others, -1, window).Messages;
+        taken.UnionWith(Reserve(others, 1, window).Messages);
+        var near = _messages
+            .Where(m => !taken.Contains(m) && Math.Abs((m.At - delta.At).Ticks) <= window.Ticks)
+            .OrderBy(m => Math.Abs((m.At - delta.At).Ticks)).ThenBy(m => m.At)
+            .ToList();
+        var (gave, got) = (
+            from g in near
+            where g.Row.Cause == GilCause.HandOver
+            from r in near
+            where r.Row.Cause == GilCause.Receive && r.Amount!.Value - g.Amount!.Value == delta.Delta
+            select (g, r)).FirstOrDefault();
+        if (gave is null)
+        {
+            return null;
+        }
+
+        var splits = new List<GilLabelSplit>();
+        foreach (var m in new[] { gave, got })
+        {
+            var part = Consume(m, delta, mismatch: false);
+            splits.Add(new GilLabelSplit(m.Row.Sign * m.Amount!.Value, part.Label, m.Row.LogMessageId, part.Confidence, part.Notes));
+        }
+
+        var first = splits[0];
+        return new GilLabelDecision(first.Label, LabelBasis.GameMessage, first.LogMessageId, first.Confidence, first.Notes)
+        {
+            Splits = splits,
+            Reason = string.Create(CultureInfo.InvariantCulture,
+                $"Trade that gave {gave.Amount!.Value:N0} and received {got.Amount!.Value:N0} gil, seen as one change of {Signed(delta.Delta)}"),
+        };
     }
 
     // One message for several changes: its amount is this change plus some other pending ones of the same sign within its

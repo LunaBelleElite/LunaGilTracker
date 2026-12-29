@@ -64,7 +64,7 @@ public static class SettingsTips
     public const string DetectRetainerSalesFromMessages = "Records a retainer sale when the game announces it in chat.";
 
     /// <summary>The infer retainer sales from inventory checkbox.</summary>
-    public const string InferRetainerSalesFromInventory = "Finds retainer sales the chat missed, and double-checks caught ones, by comparing what each retainer was selling between visits. When off, it is skipped.";
+    public const string InferRetainerSalesFromInventory = "Finds retainer sales the chat missed, even from another computer, and double-checks caught ones, by comparing retainers between visits. When off, it is skipped.";
 
     /// <summary>The purchase pairing window input.</summary>
     public const string PairWindow = "How many seconds the plugin waits for the game to confirm a purchase. Too few may miss slow confirmations.";

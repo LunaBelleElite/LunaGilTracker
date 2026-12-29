@@ -10,7 +10,7 @@ namespace LunaGilTracker.Core.Ledger.Sync;
 /// Turns a <see cref="SyncFile"/> into the text of a <c>.lgtsync</c> file and back. The file is JSON lines.
 /// </summary>
 /// <remarks>
-/// <para>Line 1 is the header <c>{"format":1,"kind":"lgtsync","ledgerFormat":4,"exportedAt":"2026-12-14T08:30:15Z","machine":"Desktop"}</c>.
+/// <para>Line 1 is the header <c>{"format":1,"kind":"lgtsync","ledgerFormat":5,"exportedAt":"2026-12-14T08:30:15Z","machine":"Desktop"}</c>.
 /// Then, per character, a character line <c>{"character":{"name":"Luna Belle","homeWorld":"Jenova"}}</c>, every revision of every entry
 /// as the very same line a ledger month file holds (<see cref="LedgerCodec"/>), and every gil reading as the very same line a
 /// <c>gil-snapshots.jsonl</c> holds (<see cref="GilSnapshotCodec"/>). The last line is an end marker

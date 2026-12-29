@@ -249,7 +249,7 @@ public static class DialogTips
     public const string SyncMonths = "Which months of the ledger get new lines. Months are counted by world clock time (UTC).";
 
     /// <summary>The edited-on-both-computers line.</summary>
-    public const string SyncConflicts = "Entries edited on both computers. The newer edit is kept and written as a new step in the entry's history.";
+    public const string SyncConflicts = "Entries edited on both computers. The newer edit is kept in the entry's history, but your own edit is kept over any automatic change.";
 
     /// <summary>The untracked-changes-removed line.</summary>
     public const string SyncRemoved = "Untracked changes that the other computer's entries explain in full. They are marked deleted, not erased, so you can restore them.";
@@ -261,7 +261,16 @@ public static class DialogTips
     public const string SyncLeft = "Untracked changes that were looked at and not touched. They are not an error.";
 
     /// <summary>The retainer untracked-changes line.</summary>
-    public const string SyncRetainerLeft = "Retainer untracked changes that exist on one computer only. They are counted and left alone.";
+    public const string SyncRetainerLeft = "Retainer untracked changes on one computer only that are still unexplained after this import. They stay as they are.";
+
+    /// <summary>The retainer-entries-removed line.</summary>
+    public const string SyncRetainerRemoved = "Retainer gil both computers counted. One entry stays; the other is marked deleted, not erased, so you can restore it.";
+
+    /// <summary>The retainer-entries-reduced line.</summary>
+    public const string SyncRetainerReduced = "Retainer gil both computers counted in part. Each entry is lowered to the gil only it counts; an entry is never raised.";
+
+    /// <summary>The transfers-that-were-something-else line.</summary>
+    public const string SyncRetainerChanged = "Gil that left you between logins and was only guessed to have gone to this retainer. The other computer's entries show it did not.";
 
     /// <summary>The gil-readings line.</summary>
     public const string SyncReadings = "Gil readings in the file that this computer does not have. They are added in time order.";
@@ -270,7 +279,7 @@ public static class DialogTips
     public const string SyncReason = "Why you are syncing. It is added to each entry the sync itself changes, and the Import button stays off until you write one.";
 
     /// <summary>The import button.</summary>
-    public const string SyncImport = "Adds what the file holds, and removes or lowers untracked changes its entries explain, after a safety copy. Importing again changes nothing; there is no undo.";
+    public const string SyncImport = "Adds what the file holds, and removes or lowers untracked changes and retainer gil it explains, after a safety copy. Importing again changes nothing; no undo.";
 
     /// <summary>The close button.</summary>
     public const string SyncClose = "Closes this window without importing anything further.";

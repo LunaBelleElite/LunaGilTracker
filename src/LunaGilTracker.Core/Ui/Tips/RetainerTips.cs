@@ -27,7 +27,8 @@ public static class RetainerTips
     // 2026-12-12 (ruling: only a rise far above the listed prices is refused), was: "... A gil rise that does not fit, after
     // market tax, is not recorded."
     // Superseded 2026-12-16 (1.13.0.0): was "Sales worked out from a retainer's listings are checked against the listed prices. A gil rise far above them is not recorded as a sale." (the Listings header tip with the sort hint was 225)
-    public const string SalesPriceCheck = "Sales found from listings are checked against listed prices. A rise far above them is not a sale.";
+    // Superseded 2026-12-28 (unexplained retainer gil is counted): was "... A rise far above them is not a sale."
+    public const string SalesPriceCheck = "Sales found from listings are checked against listed prices. A rise far above them gets no item.";
 
     /// <summary>The "(unsure)" mark on a retainer row.</summary>
     public const string UnsureRow = "The plugin could not tell if this is the same retainer as another row, so it keeps both. Nothing is worked out from this row until the retainer is seen again.";

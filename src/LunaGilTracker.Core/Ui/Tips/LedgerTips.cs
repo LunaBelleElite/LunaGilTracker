@@ -123,7 +123,7 @@ public static class LedgerTips
     public const string PerProductHeading = "How much each product cost to make, from crafts that made only that one product.";
 
     /// <summary>The heading above the sold-together list.</summary>
-    public const string TogetherHeading = "Sales or purchases of several items at once. The game gives one gil total, so it cannot be split between the items.";
+    public const string TogetherHeading = "Several items bought or sold for one gil total that cannot be split, and retainer sales this computer did not see, which have no item.";
 
     // ----- Entries and Other gil table columns -----
 
@@ -363,6 +363,9 @@ public static class LedgerTips
 
     /// <summary>The mark on one entry the plugin worked out.</summary>
     public const string InferredEntry = "The plugin worked this out from clues; the game did not confirm it. The amount may not be exact.";
+
+    /// <summary>The mark on a sale counted from retainer gil no listing or message accounts for, a refused price check included.</summary>
+    public const string UnseenPlaySale = "This gil matched no listing: likely sold while you played on another computer, or at a price far from the listed one. It counts as a sale with no item.";
 
     /// <summary>The line shown in place of a ledger that could not be built.</summary>
     public const string BuildFailed = "Reading or working out this ledger failed. The window tries again every few seconds by itself, and the reason is in the plugin log.";

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.14.0.0 - 2026-12-28
+
+- **Before you sync:** update the plugin on every computer. Once 1.14 has written to your ledger, an older version of the plugin can no longer use it: it turns the ledger read-only, stops recording, and does not show the months 1.14 wrote. It also cannot import a 1.14 sync file. Updating brings everything back.
+- Changed: gil a retainer you have opened before has gained, and that nothing explains (for example from playing on another computer), is now counted as a sale with no item, marked "from play this computer did not see". If you handed it that gil on your other computer and the amounts match, it is recorded as a transfer.
+- Changed: syncing the other computer's file later corrects those entries, including retainer gil both computers counted. Entries you edited, deleted or restored yourself stay as you left them.
+- Fixed: a trade that both gave and received gil is now recorded as both sides, not as an untracked change.
+- Fixed: several items sold at once are split into one sale each when the gil matches their listed prices. Unit prices are then before tax, like other sales.
+- Fixed: two cases where one sale was counted twice (a stack that sold and was listed again smaller, and a sale the game announced on only one of two synced computers), and a deleted sale coming back after a sync.
+- Note: entries already in your ledger are left as they are.
+- Note: a sale message does not say which retainer sold, so one retainer's rise can use up another's message and show an item as sold twice (your gil total stays right). Gil you handed a retainer on your other computer, with no matching amount to find, counts as a sale. A sale you delete before opening that retainer again can come back, and a sync can still leave some gil counted twice or, rarely, too little.
+
 ## 1.13.0.0 - 2026-12-16
 
 - New: every table in the plugin now sorts when you click a column heading, and every heading has a tip. This covers the front page's recent entries, the price watch list, the Prices Across Worlds tables, the history window, the entry editor's history, and every Ledger tab. The first click sorts (dates, gil amounts and counts start with the biggest or latest), a second click reverses it, and a third goes back to the table's usual order. The Prices Across Worlds table always keeps a sort, so it has no third click.

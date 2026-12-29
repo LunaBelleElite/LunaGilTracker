@@ -57,7 +57,12 @@ public static class AdjustmentOverlap
         && entry.Venue is null
         && entry.Label == GilLabel.UntrackedChange
         && entry.GilDelta is not null
-        && entry.Reason?.StartsWith(SyncPrefix, StringComparison.Ordinal) != true;
+        && !IsBySync(entry);
+
+    /// <summary>Whether a sync wrote this revision, by its reason.</summary>
+    /// <param name="revision">The revision.</param>
+    /// <returns>True when its reason starts with <see cref="SyncPrefix"/>.</returns>
+    internal static bool IsBySync(LedgerEntry revision) => revision.Reason?.StartsWith(SyncPrefix, StringComparison.Ordinal) == true;
 
     /// <summary>Whether an entry's current state is a live untracked change at a retainer, which a sync only counts.</summary>
     /// <param name="entry">The entry's current revision.</param>

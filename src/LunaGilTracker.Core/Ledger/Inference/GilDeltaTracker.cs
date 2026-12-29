@@ -59,6 +59,12 @@ public sealed class GilDeltaTracker
         _debug = debug;
     }
 
+    /// <summary>
+    /// Says which retainer is open now and when it was last looked at before this visit, or null when that is not known
+    /// (2026-12-28); a transfer noted meanwhile is stamped with it. Set by the retainer inference.
+    /// </summary>
+    internal Func<RetainerStamp?>? RetainerAtHand { get; set; }
+
     /// <summary>The unclaimed changes, oldest first.</summary>
     public IReadOnlyList<PendingGilChange> Pending => _pending.OrderBy(p => p.At).ToList();
 
@@ -144,7 +150,7 @@ public sealed class GilDeltaTracker
         if (retainer is not null)
         {
             retainer.Matched = true;
-            Transferred(delta, at, fromMessage: false);
+            Transferred(delta, at, fromMessage: false, retainer.Stamp);
             Debug($"[LGT] gil change of {Signed(delta)} at {at:O} treated as a retainer transfer");
             return;
         }
@@ -157,7 +163,7 @@ public sealed class GilDeltaTracker
         {
             _marks.Remove(mark);
             AddPlayerTransfer(delta, at);
-            Transferred(delta, at, fromMessage: true);
+            Transferred(delta, at, fromMessage: true, RetainerAtHand?.Invoke());
             Debug($"[LGT] gil change of {Signed(delta)} at {at:O} treated as a retainer transfer");
             return;
         }
@@ -272,7 +278,7 @@ public sealed class GilDeltaTracker
         }
 
         var window = _settings().TransferWindow;
-        var change = new RetainerChange(delta, at, transfersOnly);
+        var change = new RetainerChange(delta, at, transfersOnly, RetainerAtHand?.Invoke());
         _retainerChanges.Add(change);
 
         var pending = transfersOnly ? null : _pending
@@ -281,7 +287,7 @@ public sealed class GilDeltaTracker
         if (pending is not null)
         {
             _pending.Remove(pending);
-            Transferred(pending.Delta, pending.At, fromMessage: false);
+            Transferred(pending.Delta, pending.At, fromMessage: false, change.Stamp);
             change.Matched = true;
             return true;
         }
@@ -297,6 +303,44 @@ public sealed class GilDeltaTracker
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Looks for the player's side of gil a retainer turned out to hold (2026-12-28), when no earlier look of the visit showed the
+    /// retainer's own change: a waiting change of exactly the opposite amount that no held message names becomes the transfer, or
+    /// a transfer not handed out yet that only its message proved is that gil. Each explains one rise.
+    /// </summary>
+    /// <param name="rise">How much the retainer's gil rose, above zero.</param>
+    /// <param name="from">When the retainer's gil was last known; only a later player change counts.</param>
+    /// <param name="to">The latest time that counts.</param>
+    /// <param name="stamp">The retainer.</param>
+    /// <param name="messageOnly">True to accept only a transfer its message proved, never a waiting change.</param>
+    /// <returns>True when the player's side was found.</returns>
+    internal bool TakeEntrusted(long rise, DateTimeOffset from, DateTimeOffset to, RetainerStamp stamp, bool messageOnly)
+    {
+        var held = _transfers.FindIndex(t => t.FromMessage && t.Delta == -rise && t.At > from && t.At <= to
+            && _character is { } who && t.Character.Equals(who)
+            && (t.Stamp is null || RetainerIdentity.Same(t.Stamp.Name, t.Stamp.Id, stamp.Name, stamp.Id))
+            && _playerTransfers.Any(p => !p.Paired && p.Delta == t.Delta && p.At == t.At));
+        if (held >= 0)
+        {
+            var transfer = _transfers[held];
+            _playerTransfers.First(p => !p.Paired && p.Delta == transfer.Delta && p.At == transfer.At).Paired = true;
+            _transfers[held] = transfer with { Stamp = transfer.Stamp ?? stamp };
+            return true;
+        }
+
+        var waiting = messageOnly ? null : _pending
+            .Where(p => p.Delta == -rise && p.At > from && p.At <= to && !_labeler.NamesExactly(p.Delta, p.At))
+            .OrderByDescending(p => p.At).FirstOrDefault();
+        if (waiting is null)
+        {
+            return false;
+        }
+
+        _pending.Remove(waiting);
+        Transferred(waiting.Delta, waiting.At, fromMessage: false, stamp);
+        return true;
     }
 
     /// <summary>Asks whether a retainer change noted earlier turned out to be one side of a transfer.</summary>
@@ -335,7 +379,7 @@ public sealed class GilDeltaTracker
         {
             _pending.Remove(pending);
             AddPlayerTransfer(pending.Delta, pending.At);
-            Transferred(pending.Delta, pending.At, fromMessage: true);
+            Transferred(pending.Delta, pending.At, fromMessage: true, RetainerAtHand?.Invoke());
             return;
         }
 
@@ -483,11 +527,11 @@ public sealed class GilDeltaTracker
 
     // T2 (2026-12-12, was: only added the delta to TransferredTotal, and no entry was ever made): holds the player's side of a
     // transfer, for the character tracked at this moment, until the next Resolve or logout hands it out as an entry.
-    private void Transferred(long delta, DateTimeOffset at, bool fromMessage)
+    private void Transferred(long delta, DateTimeOffset at, bool fromMessage, RetainerStamp? stamp)
     {
         if (_character is { } character)
         {
-            _transfers.Add(new HeldTransfer(character, delta, at, fromMessage));
+            _transfers.Add(new HeldTransfer(character, delta, at, fromMessage, stamp));
         }
     }
 
@@ -515,7 +559,8 @@ public sealed class GilDeltaTracker
             Reason: t.Delta < 0 ? "Entrusted to a retainer" : "Withdrawn from a retainer",
             t.FromMessage ? new[] { LedgerNote.FromGameMessage, LedgerNote.UnverifiedMessage } : Array.Empty<LedgerNote>(),
             Array.Empty<ItemLine>(), GroupId: null, Array.Empty<LedgerLink>(), Deleted: false, RecordedAt: now,
-            GilAt: t.At); // OI-74 (2026-12-12): the player's gil reading the transfer took
+            GilAt: t.At, // OI-74 (2026-12-12): the player's gil reading the transfer took
+            Retainer: t.Stamp);
 
     private static string Signed(long delta) => delta > 0 ? $"+{delta}" : delta.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
@@ -539,8 +584,9 @@ public sealed class GilDeltaTracker
 
     private sealed class RetainerChange
     {
-        public RetainerChange(long delta, DateTimeOffset at, bool transfersOnly)
+        public RetainerChange(long delta, DateTimeOffset at, bool transfersOnly, RetainerStamp? stamp)
         {
+            Stamp = stamp;
             Delta = delta;
             At = at;
             TransfersOnly = transfersOnly;
@@ -551,6 +597,8 @@ public sealed class GilDeltaTracker
         public DateTimeOffset At { get; }
 
         public bool TransfersOnly { get; }
+
+        public RetainerStamp? Stamp { get; }
 
         public bool Matched { get; set; }
     }
@@ -572,5 +620,5 @@ public sealed class GilDeltaTracker
 
     private sealed record TransferMark(int Sign, DateTimeOffset At);
 
-    private sealed record HeldTransfer(CharacterKey Character, long Delta, DateTimeOffset At, bool FromMessage);
+    private sealed record HeldTransfer(CharacterKey Character, long Delta, DateTimeOffset At, bool FromMessage, RetainerStamp? Stamp);
 }

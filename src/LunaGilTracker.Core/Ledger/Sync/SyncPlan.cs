@@ -20,7 +20,7 @@ public sealed record AdjustmentChange(Guid Id, DateTimeOffset At, long GilBefore
 /// <param name="AdjustmentsToDelete">Untracked changes the other computer's entries explain completely.</param>
 /// <param name="AdjustmentsToShrink">Untracked changes they explain in part, with the gil before and after.</param>
 /// <param name="AdjustmentsLeft">Untracked changes looked at and left as they are.</param>
-/// <param name="RetainerAdjustmentsLeft">Retainer untracked changes, only counted.</param>
+/// <param name="RetainerAdjustmentsLeft">Retainer untracked changes on one computer only that stay, in whole or in part.</param>
 /// <param name="SnapshotsToAdd">Gil readings in the file that this computer does not have.</param>
 /// <param name="Months">The months (<c>yyyy-MM</c>, ascending) that gain lines.</param>
 /// <param name="Revisions">Every revision that would be appended.</param>
@@ -41,6 +41,9 @@ public sealed record CharacterSyncPlan(
     IReadOnlyList<LedgerEntry> Revisions,
     IReadOnlyList<GilSnapshot> Snapshots)
 {
+    /// <summary>Entries of the retainers' gil that both computers counted, removed or lowered (2026-12-28).</summary>
+    public IReadOnlyList<RetainerChange> RetainerChanges { get; init; } = Array.Empty<RetainerChange>();
+
     /// <summary>True when applying would write anything for this character.</summary>
     public bool HasWrites => Refusal is null && (Revisions.Count > 0 || Snapshots.Count > 0);
 }
@@ -72,6 +75,9 @@ public sealed record SyncPlan(SyncFile? File, string? Refusal, IReadOnlyList<Cha
     /// <summary>Untracked changes to shrink, over every character.</summary>
     public int AdjustmentsToShrink => Characters.Sum(c => c.AdjustmentsToShrink.Count);
 
+    /// <summary>Entries of the retainers' gil to correct, over every character.</summary>
+    public int RetainerEntriesToCorrect => Characters.Sum(c => c.RetainerChanges.Count);
+
     /// <summary>Gil readings to add, over every character.</summary>
     public int SnapshotsToAdd => Characters.Sum(c => c.SnapshotsToAdd);
 }
@@ -95,4 +101,8 @@ public sealed record SyncResult(
     int AdjustmentsDeleted,
     int AdjustmentsShrunk,
     int SnapshotsAdded,
-    int CharactersWritten);
+    int CharactersWritten)
+{
+    /// <summary>Entries of the retainers' gil removed or lowered.</summary>
+    public int RetainerEntriesCorrected { get; init; }
+}

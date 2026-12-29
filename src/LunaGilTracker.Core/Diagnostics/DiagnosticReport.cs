@@ -222,7 +222,7 @@ public static class DiagnosticReport
     }
 
     // The records' names in report order (a nameless record keeps its number), then the names in each character's Adjustment
-    // reasons, then the other known names; each name only once (any case).
+    // reasons and on its entries, then the other known names; each name only once (any case).
     private static IReadOnlyList<string?> RetainerNames(
         IReadOnlyList<DiagnosticCharacterData> chars, IReadOnlyList<NumberedRetainer> records, IReadOnlyList<string>? known)
     {
@@ -247,6 +247,8 @@ public static class DiagnosticReport
                     {
                         Add(DiagnosticNames.RetainerFromReason(e.Reason));
                     }
+
+                    Add(e?.Retainer?.Name); // 2026-12-28 (ledger format 5)
                 }
             }
             catch (Exception)
@@ -677,7 +679,7 @@ public static class DiagnosticReport
             return;
         }
 
-        s.Append("Columns: number, character, time (UTC), kind, label, gil (signed), venue, status, quantity, unit price, tax, item id, quality, source, game message id, confidence, gil reading time, notes, the retainer an adjustment came from (record key; ? when no record matches), links (kind:short id), item lines (item:quality:quantity), short id, revision. Free text is never included.\n");
+        s.Append("Columns: number, character, time (UTC), kind, label, gil (signed), venue, status, quantity, unit price, tax, item id, quality, source, game message id, confidence, gil reading time, notes, the retainer an entry came from (record key; ? when no record matches), links (kind:short id), item lines (item:quality:quantity), short id, revision. Free text is never included.\n");
         foreach (var r in rows.OrderByDescending(r => r.Entry.At).ThenByDescending(r => r.Number).Take(MaxEntries))
         {
             var e = r.Entry;
@@ -710,8 +712,17 @@ public static class DiagnosticReport
 
     // The record an Adjustment came from, by its short key: the reason names the retainer ("Retainer: Name") or its game id
     // ("Retainer: #id"). "-" for any other entry or reason, "?" when no record matches. Never the name itself.
+    // 2026-12-28 (ledger format 5): any entry that carries its retainer is traced by that first.
     private static string AdjustmentSource(LedgerEntry e, IReadOnlyList<RetainerSnapshot>? records)
     {
+        if (e.Retainer is { } from)
+        {
+            var own = (records ?? Array.Empty<RetainerSnapshot>())
+                .Where(r => r is not null && RetainerIdentity.Same(r.RetainerName, r.RetainerId, from.Name, from.Id))
+                .OrderByDescending(r => r.LastSeen).FirstOrDefault();
+            return own is null ? "?" : EntryNumbers.ShortId(own.RetainerKey);
+        }
+
         if (e.Kind != LedgerKind.Adjustment || e.Reason is null || !e.Reason.StartsWith("Retainer: ", StringComparison.Ordinal))
         {
             return "-";

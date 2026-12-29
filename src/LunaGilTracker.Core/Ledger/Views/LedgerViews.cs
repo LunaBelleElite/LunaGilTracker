@@ -128,7 +128,7 @@ public static class LedgerViews
             .ToArray();
         var together = entries
             .Where(e => e.ItemId is null && e.Kind is LedgerKind.Purchase or LedgerKind.Sale)
-            .Select(e => new TogetherRow(e.Id, e.Kind, e.At, e.GilDelta, e.Components, e.Confidence == Confidence.Inferred))
+            .Select(e => new TogetherRow(e.Id, e.Kind, e.At, e.GilDelta, e.Components, e.Confidence == Confidence.Inferred, e.Notes.Contains(LedgerNote.UnseenPlay)))
             .ToArray();
         return new ItemsView(rows, together);
     }
@@ -411,13 +411,15 @@ public sealed record ItemRow(
 /// <param name="GilDelta">The one gil total, or null.</param>
 /// <param name="Items">The items together.</param>
 /// <param name="Inferred">True when the entry is inferred.</param>
+/// <param name="Unseen">True for a sale counted from play this computer did not see: it has no items to list (2026-12-28).</param>
 public sealed record TogetherRow(
     Guid EntryId,
     LedgerKind Kind,
     DateTimeOffset At,
     long? GilDelta,
     IReadOnlyList<ItemLine> Items,
-    bool Inferred);
+    bool Inferred,
+    bool Unseen = false);
 
 /// <summary>The per-item view.</summary>
 /// <param name="Rows">One row per item and quality.</param>

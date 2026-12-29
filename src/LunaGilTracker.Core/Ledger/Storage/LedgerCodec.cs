@@ -48,7 +48,8 @@ public sealed record RetainersDecode(LedgerDecodeOutcome Outcome, IReadOnlyList<
 /// character that differs from the expected one is corrupt.</para>
 /// <para>Every later line is one revision: required <c>id</c> (GUID), <c>rev</c>, <c>at</c> (ISO 8601 UTC), <c>kind</c>,
 /// <c>qty</c>, <c>source</c>, <c>confidence</c>, <c>recordedAt</c>; optional <c>itemId</c>, <c>q</c>, <c>unitPrice</c>,
-/// <c>tax</c>, <c>gil</c>, <c>venue</c>, <c>label</c>, <c>labelBasis</c>, <c>msg</c>, <c>reason</c>, <c>group</c>, <c>gilAt</c> (ISO 8601 UTC, format 4), and
+/// <c>tax</c>, <c>gil</c>, <c>venue</c>, <c>label</c>, <c>labelBasis</c>, <c>msg</c>, <c>reason</c>, <c>group</c>, <c>gilAt</c> (ISO 8601 UTC, format 4),
+/// <c>retainer</c> (an object with any of <c>name</c>, <c>id</c>, <c>since</c> and <c>listed</c>, and all or none of <c>sinceGil</c>, <c>seen</c> and <c>seenGil</c>, format 5; one with no name and no id reads as none), and
 /// <c>deleted</c> (default false), <c>notes</c> (names), <c>components</c> (<c>itemId</c>, <c>q</c>, <c>qty</c>) and
 /// <c>links</c> (<c>target</c>, <c>kind</c>), each defaulting to empty. The character comes from the header, not the line.
 /// Enums are written as their names and read case-insensitively; a numeric value is never accepted. A null field is left
@@ -70,10 +71,12 @@ public static class LedgerCodec
     /// it now sees the file as newer and leaves it alone. Gil reading time (2026-12-12, was 3): format 4 adds the optional
     /// <c>gilAt</c> field (<see cref="LedgerEntry.GilAt"/>); a format-3 reader would drop it on its next append and the
     /// balance checks would then judge those entries by their event time again, so it now sees the file as newer and leaves it
-    /// alone. This number belongs to the month files only; the retainer file has
+    /// alone. Retainer on an entry (2026-12-28, was 4): format 5 adds the optional <c>retainer</c> field
+    /// (<see cref="LedgerEntry.Retainer"/>) and the UnseenPlay and RetainerGilCounted notes; a format-4 reader would skip lines
+    /// with those notes and drop the field, so it now sees the file as newer and leaves it alone. This number belongs to the month files only; the retainer file has
     /// <see cref="CurrentRetainerFormat"/>.
     /// </summary>
-    public const int CurrentFormat = 4;
+    public const int CurrentFormat = 5;
 
     /// <summary>
     /// The format number the retainer file (<c>retainers.json</c>) is written with; it is read at every format from 1 up to
@@ -368,6 +371,7 @@ public static class LedgerCodec
                 || !OptString(o, "reason", out var reason)
                 || !OptGuid(o, "group", out var group)
                 || !Opt(o, "gilAt", Time, out var gilAt)
+                || !ReadStamp(o, out var retainer)
                 || !OptBool(o, "deleted", out var deleted)
                 || !ReadNotes(o, out var notes)
                 || !ReadComponents(o, out var components)
@@ -378,12 +382,42 @@ public static class LedgerCodec
 
             return new LedgerEntry(
                 id, rev, character, at, kind, itemId, quality, qty, unitPrice, tax, gil, source, confidence,
-                venue, label, labelBasis, msg, reason, notes, components, group, links, deleted, recordedAt, gilAt);
+                venue, label, labelBasis, msg, reason, notes, components, group, links, deleted, recordedAt, gilAt, retainer);
         }
         catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException or FormatException)
         {
             return null;
         }
+    }
+
+    // 2026-12-28 (format 5): absent, null, or naming nobody (no name and no id above zero) reads as no stamp; a wrong type fails the line.
+    private static bool ReadStamp(System.Text.Json.JsonElement o, out RetainerStamp? stamp)
+    {
+        stamp = null;
+        if (!o.TryGetProperty("retainer", out var r) || r.ValueKind == System.Text.Json.JsonValueKind.Null)
+        {
+            return true;
+        }
+
+        if (r.ValueKind != System.Text.Json.JsonValueKind.Object
+            || !OptString(r, "name", out var name)
+            || !Opt(r, "id", ULng, out var id)
+            || !Opt(r, "since", Time, out var since)
+            || !Opt(r, "sinceGil", Lng, out var sinceGil)
+            || !Opt(r, "seen", Time, out var seen)
+            || !Opt(r, "seenGil", Lng, out var seenGil)
+            || !Opt(r, "listed", Lng, out var listed))
+        {
+            return false;
+        }
+
+        if (RetainerIdentity.Has(name, id))
+        {
+            var looks = sinceGil is { } before && seen is { } at && seenGil is { } after ? new RetainerLooks(before, at, after) : null;
+            stamp = new RetainerStamp(name, id, since, looks, listed);
+        }
+
+        return true;
     }
 
     private static RetainerSnapshot? ReadRetainer(System.Text.Json.JsonElement o)
@@ -699,6 +733,24 @@ public static class LedgerCodec
         w.WriteBoolean("deleted", e.Deleted);
         w.WriteString("recordedAt", T(e.RecordedAt));
         if (e.GilAt is { } gilAt) { w.WriteString("gilAt", T(gilAt)); }
+        if (e.Retainer is { } retainer)
+        {
+            w.WriteStartObject("retainer");
+            if (retainer.Name is { } name) { w.WriteString("name", name); }
+            if (retainer.Id is { } retainerId) { w.WriteNumber("id", retainerId); }
+            if (retainer.Since is { } since) { w.WriteString("since", T(since)); }
+            if (retainer.Looks is { } looks)
+            {
+                w.WriteNumber("sinceGil", looks.SinceGil);
+                w.WriteString("seen", T(looks.Seen));
+                w.WriteNumber("seenGil", looks.SeenGil);
+            }
+
+            if (retainer.Listed is { } listed) { w.WriteNumber("listed", listed); }
+
+            w.WriteEndObject();
+        }
+
         w.WriteEndObject();
     }
 }

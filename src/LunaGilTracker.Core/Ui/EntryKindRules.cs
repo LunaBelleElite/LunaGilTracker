@@ -46,9 +46,20 @@ public static class EntryKindRules
         return entry.Kind is LedgerKind.GilChange or LedgerKind.Transfer || (entry.Kind == LedgerKind.Manual && entry.ItemId is null);
     }
 
+    /// <summary>The words for a note that the Core owns; the window words the older ones itself.</summary>
+    /// <param name="note">The note.</param>
+    /// <returns>The words, or null when this note's words are not kept here.</returns>
+    public static string? NoteText(LedgerNote note) => note switch
+    {
+        LedgerNote.UnseenPlay => "from play this computer did not see",
+        LedgerNote.RetainerGilCounted => "counted in the retainer's gil",
+        _ => null,
+    };
+
     /// <summary>
     /// The words after the kind in the Entries table: the label of a gil change or item-less manual entry, the meaning of an
-    /// adjustment, the reason of a transfer. A transfer never shows a label.
+    /// adjustment, the reason of a transfer, where a sale with no item that this computer did not see came from. A transfer
+    /// never shows a label.
     /// </summary>
     /// <param name="entry">The entry.</param>
     /// <param name="labelText">Words for a gil label.</param>
@@ -62,6 +73,8 @@ public static class EntryKindRules
             LedgerKind.Adjustment => UntrackedText(entry.Reason),
             LedgerKind.Transfer => string.IsNullOrWhiteSpace(entry.Reason) ? TransferFallback : entry.Reason.Trim(),
             LedgerKind.GilChange => labelText(entry.Label),
+            LedgerKind.Sale when entry.ItemId is null && entry.Notes.Contains(LedgerNote.UnseenPlay) =>
+                NoteText(LedgerNote.UnseenPlay) + (string.IsNullOrWhiteSpace(entry.Reason) ? string.Empty : " (" + entry.Reason.Trim() + ")"),
             LedgerKind.Manual when entry.ItemId is null => labelText(entry.Label),
             _ => null,
         };

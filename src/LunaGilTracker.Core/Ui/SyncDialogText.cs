@@ -128,7 +128,8 @@ public static class SyncDialogText
     public static string TotalsLine(SyncPlan plan) =>
         "In all: " + plan.EntriesToAdd.ToString(Inv) + " entries to add, " + plan.Duplicates.ToString(Inv) + " duplicates skipped, "
         + plan.Conflicts.ToString(Inv) + " edit conflicts, " + plan.AdjustmentsToDelete.ToString(Inv) + " untracked changes removed, "
-        + plan.AdjustmentsToShrink.ToString(Inv) + " reduced, " + plan.SnapshotsToAdd.ToString(Inv) + " gil readings to add.";
+        + plan.AdjustmentsToShrink.ToString(Inv) + " reduced, " + plan.SnapshotsToAdd.ToString(Inv) + " gil readings to add."
+        + RetainerText(plan.RetainerEntriesToCorrect);
 
     /// <summary>The kinds of line the preview shows, so the dialog can give each its own hover text.</summary>
     public enum PreviewLineKind
@@ -159,6 +160,15 @@ public static class SyncDialogText
 
         /// <summary>Retainer untracked changes left as they are.</summary>
         RetainerLeft,
+
+        /// <summary>Retainer entries removed, heading or one of them.</summary>
+        RetainerRemoved,
+
+        /// <summary>Retainer entries reduced, heading or one of them.</summary>
+        RetainerReduced,
+
+        /// <summary>Transfers to a retainer that turned out to be something else, heading or one of them.</summary>
+        RetainerChanged,
 
         /// <summary>Gil readings to add.</summary>
         Readings,
@@ -230,6 +240,18 @@ public static class SyncDialogText
                 "Retainer untracked changes left as they are: " + plan.RetainerAdjustmentsLeft.ToString(Inv)));
         }
 
+        AddRetainerChanges(
+            lines, PreviewLineKind.RetainerRemoved, "Retainer entries removed (this gil is already counted)", plan, zone,
+            c => c.What == RetainerCorrection.Removed, c => GilText(c.GilBefore) + " gil, removed");
+        AddRetainerChanges(
+            lines, PreviewLineKind.RetainerReduced, "Retainer entries reduced (part of this gil is already counted)", plan, zone,
+            c => c.What == RetainerCorrection.Reduced, c => GilText(c.GilBefore) + " gil -> " + GilText(c.GilAfter) + " gil");
+        AddRetainerChanges(
+            lines, PreviewLineKind.RetainerChanged, "Transfers to a retainer that were something else", plan, zone,
+            c => c.What is RetainerCorrection.NowSale or RetainerCorrection.NowUntracked,
+            c => GilText(c.GilBefore) + " gil transfer -> " + GilText(c.GilAfter) + " gil "
+                + (c.What == RetainerCorrection.NowSale ? "retainer sale" : "untracked change"));
+
         lines.Add(new PreviewLine(PreviewLineKind.Readings, "Gil readings to add: " + plan.SnapshotsToAdd.ToString(Inv)));
         lines.Add(new PreviewLine(
             PreviewLineKind.Months,
@@ -249,18 +271,31 @@ public static class SyncDialogText
                   + " duplicates, settled " + result.Conflicts.ToString(Inv) + " edit conflicts, removed "
                   + result.AdjustmentsDeleted.ToString(Inv) + " and reduced " + result.AdjustmentsShrunk.ToString(Inv)
                   + " untracked changes, added " + result.SnapshotsAdded.ToString(Inv) + " gil readings, in "
-                  + result.CharactersWritten.ToString(Inv) + " character(s).";
+                  + result.CharactersWritten.ToString(Inv) + " character(s)." + RetainerText(result.RetainerEntriesCorrected);
 
     private static string GilText(long value) => UiText.GilText(value);
 
-    private static void AddChanges(
-        List<PreviewLine> lines, PreviewLineKind kind, IReadOnlyList<AdjustmentChange> changes, TimeZoneInfo zone, Func<AdjustmentChange, string> describe)
-    {
-        foreach (var change in changes.OrderBy(c => c.At).ThenBy(c => c.Id).Take(MaxListed))
-        {
-            lines.Add(new PreviewLine(kind, TimeText(change.At, zone) + ": " + describe(change), true));
-        }
+    private static string RetainerText(int corrected) => corrected == 0 ? string.Empty : " Retainer entries corrected: " + corrected.ToString(Inv) + ".";
 
+    private static void AddChanges(
+        List<PreviewLine> lines, PreviewLineKind kind, IReadOnlyList<AdjustmentChange> changes, TimeZoneInfo zone, Func<AdjustmentChange, string> describe) =>
+        AddDetails(lines, kind, changes.OrderBy(c => c.At).ThenBy(c => c.Id).Select(c => TimeText(c.At, zone) + ": " + describe(c)).ToList());
+
+    private static void AddRetainerChanges(
+        List<PreviewLine> lines, PreviewLineKind kind, string heading, CharacterSyncPlan plan, TimeZoneInfo zone,
+        Func<RetainerChange, bool> which, Func<RetainerChange, string> describe)
+    {
+        var changes = plan.RetainerChanges.Where(which).OrderBy(c => c.At).ThenBy(c => c.Id).ToList();
+        if (changes.Count > 0)
+        {
+            lines.Add(new PreviewLine(kind, heading + ": " + changes.Count.ToString(Inv)));
+            AddDetails(lines, kind, changes.Select(c => TimeText(c.At, zone) + ": " + (c.Retainer ?? "unknown retainer") + ", " + describe(c)).ToList());
+        }
+    }
+
+    private static void AddDetails(List<PreviewLine> lines, PreviewLineKind kind, IReadOnlyList<string> changes)
+    {
+        lines.AddRange(changes.Take(MaxListed).Select(text => new PreviewLine(kind, text, true)));
         if (changes.Count > MaxListed)
         {
             lines.Add(new PreviewLine(kind, "and " + (changes.Count - MaxListed).ToString(Inv) + " more", true));

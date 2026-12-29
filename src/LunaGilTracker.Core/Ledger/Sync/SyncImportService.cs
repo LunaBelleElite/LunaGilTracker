@@ -17,12 +17,14 @@ namespace LunaGilTracker.Core.Ledger.Sync;
 /// <remarks>
 /// <para>The rules, per character: (1) an entry with the same id and the same revisions is skipped; revisions the file has and this ledger
 /// lacks are added (an edit or delete made on the other computer). (2) The same id with the same revision number but different content
-/// is an edit made on both computers: both stay as history and the later <c>RecordedAt</c> wins, written as a new revision (the highest
+/// is an edit made on both computers: both stay as history and the later <c>RecordedAt</c> wins (a user's edit, delete or
+/// restore always wins over anything automatic), written as a new revision (the highest
 /// number plus one) whose reason starts with <see cref="KeptNewerReason"/>; it is counted. (3) A different id with the same facts as an
 /// entry here (the comparison <see cref="LedgerMergeService"/> uses) is skipped as a duplicate; each entry here can stand for only one
 /// file entry. (4) An untracked change that the other computer's entries explain is deleted or shrunk (<see cref="AdjustmentOverlap"/>), for the
 /// file's own untracked changes and for this computer's alike, and one that an earlier sync already corrected is never calculated again.
-/// (5) Retainer untracked changes are only counted. Gil readings are united by time and balance and kept in time order.</para>
+/// (5) Gil of a retainer that both computers counted is taken off again, to the gil (<see cref="RetainerOverlap"/>, 2026-12-28; was: retainer
+/// untracked changes were only counted). Gil readings are united by time and balance and kept in time order.</para>
 /// <para>Nothing is ever deleted: a removed untracked change is a new revision marked deleted. Revisions the sync writes carry the reason typed
 /// at import after a fixed text, and two computers that write the same correction independently write the same revision.</para>
 /// <para>Limit: if a write is cut short between two month files, running the import again finishes the entries, but an untracked change whose
@@ -142,7 +144,7 @@ public sealed class SyncImportService
         return written
             ? new SyncResult(
                 true, null, fresh.EntriesToAdd, fresh.Duplicates, fresh.Conflicts, fresh.AdjustmentsToDelete, fresh.AdjustmentsToShrink,
-                fresh.SnapshotsToAdd, writing.Count)
+                fresh.SnapshotsToAdd, writing.Count) { RetainerEntriesCorrected = fresh.RetainerEntriesToCorrect }
             : Failed("The sync could not be fully written. Run it again to finish; nothing is duplicated. An untracked change in a month that was not written may then stay as it was.");
     }
 
@@ -154,6 +156,23 @@ public sealed class SyncImportService
     {
         var highest = revisions.Max(r => r.Revision);
         return highest == int.MaxValue ? null : highest + 1;
+    }
+
+    // 2026-12-28: which side of a conflict wins whichever came later: what the user made of the entry over anything automatic (OI-226,
+    // was: over a sync's correction only, so the other computer's next visit undid a deletion); a sync's correction over a
+    // transfer the other computer only guessed from the same untracked change; of two such corrections of a retainer's entry the one
+    // that leaves less, so no entry goes up; and an announced sale whose listing went over one placed only by its gil.
+    private static bool Outranks(List<LedgerEntry> side, List<LedgerEntry> other)
+    {
+        var (edit, against) = (LedgerRevisions.Latest(side), LedgerRevisions.Latest(other));
+        var (users, othersUsers) = (RetainerOverlap.IsUsersChoice(side), RetainerOverlap.IsUsersChoice(other));
+        return users || othersUsers
+            ? users && !othersUsers
+            : (AdjustmentOverlap.IsBySync(edit) && RetainerOverlap.GuessedFrom(other) is not null)
+                || (edit.Retainer is not null && AdjustmentOverlap.IsBySync(edit) && AdjustmentOverlap.IsBySync(against) && Left(edit) < Left(against))
+                || (edit.Notes.Contains(LedgerNote.InventoryConfirmed) && against.Notes.Contains(LedgerNote.RetainerGilCounted));
+
+        static long Left(LedgerEntry e) => e.Deleted ? 0 : Views.Saturating.Abs(e.GilDelta ?? 0);
     }
 
     private static Dictionary<Guid, List<LedgerEntry>> Group(IEnumerable<LedgerEntry> revisions) =>
@@ -274,7 +293,19 @@ public sealed class SyncImportService
                 conflicts.Add(id);
                 var mineLatest = LedgerRevisions.Latest(have);
                 var theirsLatest = LedgerRevisions.Latest(theirs[id]);
-                var winner = theirsLatest.RecordedAt > mineLatest.RecordedAt ? theirsLatest : mineLatest;
+                var winner = (Outranks(have, theirs[id]), Outranks(theirs[id], have)) switch
+                {
+                    (true, _) => mineLatest,
+                    (_, true) => theirsLatest,
+                    _ => theirsLatest.RecordedAt > mineLatest.RecordedAt ? theirsLatest : mineLatest,
+                };
+
+                // OI-226: the visit the user's choice outranks still dealt with the retainer's gil, so the next one must not book it again.
+                if (winner.Retainer is null && RetainerOverlap.IsUsersChoice(ReferenceEquals(winner, mineLatest) ? have : theirs[id]))
+                {
+                    winner = winner with { Retainer = (ReferenceEquals(winner, mineLatest) ? theirsLatest : mineLatest).Retainer };
+                }
+
                 if (NextRevision(all) is { } next)
                 {
                     var keep = winner with { Revision = next, Character = target, Reason = KeptNewerReason + suffix, RecordedAt = now };
@@ -293,17 +324,22 @@ public sealed class SyncImportService
         }
 
         // Rule 4: untracked changes, each on its own side, in time order, an entry of the other side explaining at most one of them.
-        var foreignToMine = added.Select(id => LedgerRevisions.Latest(union[id])).ToList();
-        var foreignToTheirs = mineOnly.Where(id => !claimed.Contains(id)).Select(id => LedgerRevisions.Latest(mine[id])).ToList();
+        // A transfer only guessed from an untracked change is still unexplained gil, so it explains nothing (2026-12-28).
+        var foreignToMine = added.Where(id => RetainerOverlap.GuessedFrom(union[id]) is null).Select(id => LedgerRevisions.Latest(union[id])).ToList();
+        var foreignToTheirs = mineOnly.Where(id => !claimed.Contains(id) && RetainerOverlap.GuessedFrom(mine[id]) is null).Select(id => LedgerRevisions.Latest(mine[id])).ToList();
         var mySnapshots = _snapshots.Read(target);
         var addedSet = added.ToHashSet();
         var deleted = new List<AdjustmentChange>();
         var shrunk = new List<AdjustmentChange>();
         var left = 0;
         var consumed = new HashSet<Guid>();
-        var candidates = union.Keys
-            .Select(id => LedgerRevisions.Latest(union[id]))
-            .Where(AdjustmentOverlap.IsCandidate)
+
+        // 2026-12-28: a transfer that was only guessed from an untracked change is judged as that change; what becomes of it is for the
+        // retainer rule below, which knows whether the retainer's gil needs it.
+        var guesses = new Dictionary<Guid, (LedgerEntry Was, AdjustmentVerdict Verdict)>();
+        var candidates = union.Values
+            .Select(history => RetainerOverlap.GuessedFrom(history) ?? LedgerRevisions.Latest(history))
+            .Where(e => AdjustmentOverlap.IsCandidate(e) && !RetainerOverlap.IsUsers(union[e.Id]))
             .OrderBy(LedgerKinds.BalanceTime)
             .ThenBy(e => e.Id)
             .ToList();
@@ -314,6 +350,17 @@ public sealed class SyncImportService
                 current,
                 fileSide ? fromFile.Snapshots : mySnapshots,
                 (fileSide ? foreignToTheirs : foreignToMine).Where(e => !consumed.Contains(e.Id)));
+            if (LedgerRevisions.Latest(union[current.Id]).Kind == LedgerKind.Transfer)
+            {
+                guesses[current.Id] = (current, verdict);
+                if (verdict.Outcome == AdjustmentOutcome.Deleted)
+                {
+                    consumed.UnionWith(verdict.ForeignIds);
+                }
+
+                continue;
+            }
+
             var change = new AdjustmentChange(current.Id, current.At, verdict.GilBefore, verdict.GilAfter);
             var next = NextRevision(union[current.Id]);
             if (verdict.Outcome == AdjustmentOutcome.Left || next is not { } number)
@@ -337,9 +384,21 @@ public sealed class SyncImportService
             (verdict.Outcome == AdjustmentOutcome.Deleted ? deleted : shrunk).Add(change);
         }
 
-        // Rule 5: retainer untracked changes that exist on one computer only are counted and left alone.
+        // Rule 5: the retainers' gil. What is then left of their untracked changes that exist on one computer only is counted.
+        var onlyHere = mineOnly.Where(id => !claimed.Contains(id)).ToHashSet();
+        var (corrected, retainerChanges) = RetainerOverlap.Run(union, addedSet, onlyHere, guesses);
+        foreach (var entry in corrected)
+        {
+            if (NextRevision(union[entry.Id]) is { } number)
+            {
+                var revision = entry with { Revision = number, Reason = AdjustmentOverlap.IsBySync(entry) ? entry.Reason + suffix : entry.Reason, RecordedAt = now };
+                union[entry.Id].Add(revision);
+                written.Add(revision);
+            }
+        }
+
         var retainerLeft = union.Keys.Count(id =>
-            (addedSet.Contains(id) || (mineOnly.Contains(id) && !claimed.Contains(id)))
+            (addedSet.Contains(id) || onlyHere.Contains(id))
             && AdjustmentOverlap.IsRetainerAdjustment(LedgerRevisions.Latest(union[id])));
 
         var snapshotsToAdd = SnapshotUnion.Missing(mySnapshots, fromFile.Snapshots).Select(s => s with { Character = target }).ToList();
@@ -350,7 +409,10 @@ public sealed class SyncImportService
 
         return new CharacterSyncPlan(
             target, null, added.Count, duplicates, extended, conflicts, deleted, shrunk, left, retainerLeft, snapshotsToAdd.Count,
-            months, written, snapshotsToAdd);
+            months, written, snapshotsToAdd)
+        {
+            RetainerChanges = retainerChanges,
+        };
     }
 
     // Adds the revisions that are not there yet: the same number with the same content counts as there. Those added are also put in

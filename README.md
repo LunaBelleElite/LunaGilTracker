@@ -63,14 +63,20 @@ fix or add entries and export to CSV.
 
 The game doesn't always say why your gil changed, so some entries are marked as
 probable, and gil it can't explain shows up as an untracked change. Retainers are
-read when you open them. If you dismiss one, right-click it on the Retainers tab
+read when you open them, and if one you've opened before holds gil that nothing
+recorded here explains (you played on another computer, say), it counts as a sale
+with no item. If you dismiss one, right-click it on the Retainers tab
 and choose Forget, so its gil stops counting. Earlier points on the gil graph can
 drop too.
 
 If you play the same character on two computers, the **Sync with another computer**
 button on the ledger window saves one file on the first and imports it on the second,
 then the other way round, so both ledgers match. It shows what it would change and
-makes a safety copy first. It doesn't sync retainers' records, settings or the watch list.
+makes a safety copy first, takes off retainer gil both computers counted, and keeps
+your own edits and deletes. Update the plugin on every computer before you sync. It
+doesn't sync retainers' records, settings or the watch list. A sale message doesn't
+say which retainer sold, so now and then an item can show as sold twice, or some gil
+can be counted twice; you can edit or delete the extra entry.
 
 Every table sorts when you click a column heading: a second click reverses it and a third goes back to the usual order.
 The price watch list and the ledger's Entries tab remember their sort.

@@ -684,7 +684,7 @@ public sealed class LedgerService : ILedgerSink
         // Fix stack 2b (2026-12-12): an inferred sale whose gil did not fit what the gone listings were listed for.
         foreach (var refusal in result.Refused ?? Array.Empty<RetainerSaleRefusal>())
         {
-            Say(_debug, $"[LGT] retainer {refusal.RetainerKey} gil rose by {refusal.Received} but the gone listings were listed for {refusal.Gross} gil ({refusal.Quantity} item(s)); no sale was recorded");
+            Say(_debug, $"[LGT] retainer {refusal.RetainerKey} gil rose by {refusal.Received} but the gone listings were listed for {refusal.Gross} gil ({refusal.Quantity} item(s)); no item sale was recorded");
         }
 
         if (result.SkippedUserEdited > 0)

@@ -72,6 +72,72 @@ public static class RetainerSalePlausibility
     }
 
     /// <summary>
+    /// True when <paramref name="received"/> is what the gone listings would pay out after market tax at their listed prices:
+    /// between 95 and 97 percent of the gross, with one gil of slack per unit, and never more than the gross.
+    /// </summary>
+    /// <param name="gross">The gone listings' gross.</param>
+    /// <param name="quantity">The total quantity gone (the rounding slack).</param>
+    /// <param name="received">The retainer's gil rise.</param>
+    /// <returns>Whether the rise is exactly those listings' payment, as far as it can be told.</returns>
+    public static bool FitsAfterTax(long gross, int quantity, long received)
+    {
+        Int128 slack = Math.Max(0, quantity);
+        var lowest = ((Int128)gross * 95 / 100) - slack;
+        var highest = (((Int128)gross * 97) + 99) / 100 + slack;
+        return received > 0 && received >= lowest && received <= highest && received <= gross;
+    }
+
+    /// <summary>
+    /// Which announced sales of other items are inside a payment that is not what the gone listings pay out: the one, or else all
+    /// of them together, without which it is (<see cref="FitsAfterTax"/>). None when the payment fits as it is, or when that does
+    /// not settle it: then nothing says whose the gil is (OI-225, 2026-12-28).
+    /// </summary>
+    /// <param name="gross">The gone listings' gross.</param>
+    /// <param name="quantity">The total quantity gone (the rounding slack).</param>
+    /// <param name="received">The retainer's gil rise.</param>
+    /// <param name="announced">What each announced sale paid, each above zero.</param>
+    /// <returns>The indexes of the sales inside it; empty when there are none.</returns>
+    public static IReadOnlyList<int> Inside(long gross, int quantity, long received, IReadOnlyList<long> announced)
+    {
+        if (announced.Count == 0 || FitsAfterTax(gross, quantity, received))
+        {
+            return Array.Empty<int>();
+        }
+
+        var all = Enumerable.Range(0, announced.Count).ToList();
+        foreach (var i in all)
+        {
+            if (FitsAfterTax(gross, quantity, Views.Saturating.Sub(received, announced[i])))
+            {
+                return new[] { i };
+            }
+        }
+
+        return FitsAfterTax(gross, quantity, Views.Saturating.Sub(received, Views.Saturating.Sum(announced))) ? all : Array.Empty<int>();
+    }
+
+    /// <summary>
+    /// Shares a payment out in proportion to each part's gross. The shares add up to the payment exactly, and no share is above
+    /// its own gross when the payment is not above the total.
+    /// </summary>
+    /// <param name="grosses">Each part's gross, above zero.</param>
+    /// <param name="received">The payment, zero or above.</param>
+    /// <returns>One share per part, in the same order.</returns>
+    public static IReadOnlyList<long> Shares(IReadOnlyList<long> grosses, long received)
+    {
+        // Each share is rounded down; the few gil left over go to the parts that lost the most by the rounding.
+        var total = grosses.Aggregate((Int128)0, (sum, g) => sum + g);
+        var shares = grosses.Select(g => (long)((Int128)g * received / total)).ToArray();
+        var left = (int)(received - shares.Aggregate((Int128)0, (sum, s) => sum + s));
+        foreach (var i in Enumerable.Range(0, shares.Length).OrderByDescending(i => (Int128)grosses[i] * received % total).ThenBy(i => i).Take(left))
+        {
+            shares[i]++;
+        }
+
+        return shares;
+    }
+
+    /// <summary>
     /// Keeps only the prices of slots that are listed and whose price is above zero (zero means not read). Null when none is
     /// left.
     /// </summary>

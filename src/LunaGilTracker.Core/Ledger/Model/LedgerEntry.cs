@@ -174,6 +174,26 @@ public sealed record ItemLine(uint ItemId, Quality Quality, int Quantity);
 /// <param name="Kind">How this entry relates to it.</param>
 public sealed record LedgerLink(Guid TargetId, LinkKind Kind);
 
+/// <summary>Which retainer an entry's gil belongs to, and since when that retainer had not been looked at (2026-12-28).</summary>
+/// <param name="Name">The retainer's name, or null when it was not read.</param>
+/// <param name="Id">The game's id for the retainer, or null when it was not read.</param>
+/// <param name="Since">When this computer had last looked at the retainer before the visit that made the entry, so the gil
+/// arrived after it; null when it had never been looked at.</param>
+/// <param name="Looks">What the retainer held at the two looks the entry's gil was worked out between; null when the visit was
+/// still open (a transfer) or a gil could not be read. A sync needs it to tell which gil two computers both counted.</param>
+/// <param name="Listed">On a sale worked out from listings whose gil is not what they were listed for: what they were listed for
+/// in all, before tax. A sync needs it to tell whether a sale heard on another computer is inside that gil. Null otherwise.</param>
+public sealed record RetainerStamp(string? Name, ulong? Id, DateTimeOffset? Since, RetainerLooks? Looks = null, long? Listed = null);
+
+/// <summary>
+/// The retainer's gil at both ends of the time one visit accounts for (2026-12-28): everything that visit booked for the
+/// retainer adds up to <paramref name="SeenGil"/> less <paramref name="SinceGil"/>.
+/// </summary>
+/// <param name="SinceGil">The retainer's gil at <see cref="RetainerStamp.Since"/>.</param>
+/// <param name="Seen">When the visit last looked at the retainer.</param>
+/// <param name="SeenGil">The retainer's gil at that look.</param>
+public sealed record RetainerLooks(long SinceGil, DateTimeOffset Seen, long SeenGil);
+
 /// <summary>
 /// One revision of a ledger entry. An entry is the set of revisions sharing an <see cref="Id"/>; its current state
 /// is its highest <see cref="Revision"/>. Lists compare by reference, so tests assert fields rather than whole records.
@@ -203,6 +223,7 @@ public sealed record LedgerLink(Guid TargetId, LinkKind Kind);
 /// <param name="Deleted">True on a tombstone revision.</param>
 /// <param name="RecordedAt">When this revision was written.</param>
 /// <param name="GilAt">When the gil reading this entry's gil was taken from was seen; null when no gil change was seen for it or the entry predates the field. Written to the file only when not null (ledger format 4).</param>
+/// <param name="Retainer">The retainer the entry was worked out from, when one is known: inferred and unseen sales, message sales a visit accounted for, retainer adjustments and transfers. Null otherwise and on entries from before the field. Written to the file only when not null (ledger format 5).</param>
 public sealed record LedgerEntry(
     Guid Id,
     int Revision,
@@ -228,4 +249,5 @@ public sealed record LedgerEntry(
     IReadOnlyList<LedgerLink> Links,
     bool Deleted,
     DateTimeOffset RecordedAt,
-    DateTimeOffset? GilAt = null);
+    DateTimeOffset? GilAt = null,
+    RetainerStamp? Retainer = null);

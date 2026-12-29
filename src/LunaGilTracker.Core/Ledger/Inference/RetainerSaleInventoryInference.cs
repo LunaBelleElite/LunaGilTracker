@@ -48,6 +48,11 @@ public sealed class RetainerSaleInventoryInference
     private Visit? _open;
     private bool _hintPending;
 
+    // 2026-12-28: the retainer open now, when its name or id was read; and the ids of message sales and transfers already used to
+    // explain a rise (their note says so too, but one the user edited cannot be marked).
+    private (string? Name, ulong? Id)? _atHand;
+    private readonly HashSet<Guid> _accountedFor = new();
+
     /// <summary>Creates the inference.</summary>
     /// <param name="newId">Supplies ids: a snapshot key for each new retainer, then one per new entry.</param>
     /// <param name="settings">Supplies the current settings.</param>
@@ -57,6 +62,7 @@ public sealed class RetainerSaleInventoryInference
         _newId = newId;
         _settings = settings;
         _tracker = tracker;
+        _tracker.RetainerAtHand = () => _atHand is { } at ? StampFor(at.Name, at.Id) : null;
     }
 
     /// <summary>The stored retainer snapshots.</summary>
@@ -68,6 +74,8 @@ public sealed class RetainerSaleInventoryInference
     {
         _snapshots.Clear();
         _snapshots.AddRange(snapshots);
+        _atHand = null;
+        _accountedFor.Clear();
     }
 
     /// <summary>
@@ -78,6 +86,9 @@ public sealed class RetainerSaleInventoryInference
     /// <param name="observation">The copied observation.</param>
     public void Observe(RetainerObservation observation)
     {
+        // 2026-12-28: set before the moves below are noted, so a transfer they pair with says whose gil it was.
+        _atHand = (observation.RetainerName, observation.RetainerId);
+
         var gap = _settings().RetainerVisitGap;
         if (_open is not null && observation.At - _open.Last.At > gap)
         {
@@ -141,6 +152,12 @@ public sealed class RetainerSaleInventoryInference
             move.Transfer = move.Paired && delta > 0;
         }
     }
+
+    private RetainerStamp? StampFor(string? name, ulong? id) => !RetainerIdentity.Has(name, id)
+        ? null
+        : new RetainerStamp(
+            string.IsNullOrWhiteSpace(name) ? null : name.Trim(), id is > 0 ? id : null,
+            _snapshots.FirstOrDefault(s => RetainerIdentity.Same(s.RetainerName, s.RetainerId, name, id))?.LastSeen);
 
     private static bool IsNameless(RetainerSnapshot s) => !RetainerIdentity.Has(s.RetainerName, s.RetainerId);
 
@@ -265,6 +282,10 @@ public sealed class RetainerSaleInventoryInference
     {
         var settings = _settings();
         PollTransfers();
+        if (closeOpenVisit)
+        {
+            _atHand = null; // the retainer was left
+        }
 
         var due = new List<Visit>(_closed);
         _closed.Clear();
@@ -392,8 +413,8 @@ public sealed class RetainerSaleInventoryInference
         if (cuts.Count == 0)
         {
             var before = refusals.Count;
-            ProcessPart(visit, trailRefreshOnly, character, now, settings, working, output, reports, refusals, ref skipped, ref unsure, out var wholeKey, out var whole);
-            parts.Add(new RetainerPartReport(visit.Observations.Count, whole, _snapshots.Count, refusals.Count - before));
+            ProcessPart(visit, trailRefreshOnly, character, now, settings, working, output, reports, refusals, ref skipped, ref unsure, out var wholeKey, out var whole, out var wholeGil);
+            parts.Add(new RetainerPartReport(visit.Observations.Count, whole, _snapshots.Count, refusals.Count - before, wholeGil.Before, wholeGil.After));
             if (markClosingUnsure)
             {
                 MarkUnsure(wholeKey);
@@ -419,8 +440,9 @@ public sealed class RetainerSaleInventoryInference
             }
 
             var refusedBefore = refusals.Count;
-            ProcessPart(part, refreshOnly, character, now, settings, working, output, reports, refusals, ref skipped, ref unsure, out var key, out var partOutcome);
-            parts.Add(new RetainerPartReport(part.Observations.Count, partOutcome, _snapshots.Count, refusals.Count - refusedBefore));
+            ProcessPart(part, refreshOnly, character, now, settings, working, output, reports, refusals, ref skipped, ref unsure, out var key, out var partOutcome, out var partGil);
+            parts.Add(new RetainerPartReport(
+                part.Observations.Count, partOutcome, _snapshots.Count, refusals.Count - refusedBefore, partGil.Before, partGil.After));
             written.Add(key);
         }
 
@@ -454,9 +476,10 @@ public sealed class RetainerSaleInventoryInference
     private void ProcessPart(
         Visit visit, bool refreshOnly, CharacterKey character, DateTimeOffset now, LedgerSettings settings,
         Dictionary<Guid, LedgerEntry> working, List<LedgerEntry> output, List<RetainerRiseReport> reports, List<RetainerSaleRefusal> refusals,
-        ref int skipped, ref int unsure, out Guid? written, out RetainerVisitOutcome outcome)
+        ref int skipped, ref int unsure, out Guid? written, out RetainerVisitOutcome outcome, out (long? Before, long? After) gil)
     {
         written = null;
+        gil = default; // nothing stored (a dropped look) reports unknown
         var open = visit.Observations[0];
         var close = visit.Observations[^1];
 
@@ -579,10 +602,12 @@ public sealed class RetainerSaleInventoryInference
             _snapshots.Add(added);
             written = added.RetainerKey;
             outcome = RetainerVisitOutcome.New;
+            gil = (null, storedGil);
             return;
         }
 
         outcome = RetainerVisitOutcome.Refreshed;
+        gil = (previous.Gil, storedGil);
         var index = _snapshots.IndexOf(previous);
         _snapshots[index] = new RetainerSnapshot(
             previous.RetainerKey, storedGil, close.Listings, close.At,
@@ -624,9 +649,14 @@ public sealed class RetainerSaleInventoryInference
         // Sweep M4 (2026-12-12, was: the first look's gil only): the rise is measured from the first look whose gil could be
         // read, the same way listings come from the first look that has any. Moves only exist between two readable looks,
         // so every one of them comes after that look.
+        // 2026-12-28 (sync): and without what the ledger already holds from another computer that visited this retainer since.
         var firstRead = visit.Observations.FirstOrDefault(o => o.Gil is not null);
+        var known = LastKnown(previous);
+        var elsewhere = identified && firstRead is { Gil: { } opened } && previous.Gil is { } last
+            ? SeenElsewhere(new RetainerGap(known, last, firstRead.At, opened), previous, name, id, visit, settings, working)
+            : null;
         long? rise = firstRead?.Gil is { } openGil && previous.Gil is { } previousGil
-            ? openGil - previousGil + visit.Moves.Where(m => m.Delta > 0 && !m.Transfer).Sum(m => m.Delta)
+            ? (elsewhere?.Rise ?? openGil - previousGil) + visit.Moves.Where(m => m.Delta > 0 && !m.Transfer).Sum(m => m.Delta)
             : null;
         if (booked > 0 && rise is { } measured)
         {
@@ -642,11 +672,29 @@ public sealed class RetainerSaleInventoryInference
         // look. Several items stay as before, since an empty first look can also be a market list read before it loaded.
         // Review (2026-12-13, was: any rise, so a rise only inside the visit fired it): the rise must lie between the record's
         // gil and the visit's first readable gil, where the sell-out happened.
-        if (gone.Count == 0 && rise is > 0 && firstRead?.Gil - previous.Gil > 0 && open.Listings.Count == 0 && !allEmpty && previous.Listings.Count > 0
+        if (gone.Count == 0 && rise is > 0 && (elsewhere?.Rise ?? firstRead?.Gil - previous.Gil) > 0 && open.Listings.Count == 0 && !allEmpty && previous.Listings.Count > 0
             && previous.Listings.All(l => l.ItemId == previous.Listings[0].ItemId && l.IsHq == previous.Listings[0].IsHq))
         {
             gone = GoneListings(previous, open);
         }
+
+        if (elsewhere?.Looked == true)
+        {
+            TakeOffSoldElsewhere(gone, known, open.At, name ?? previous.RetainerName, id ?? previous.RetainerId, working);
+        }
+
+        var stamp = identified
+            ? new RetainerStamp(
+                name ?? previous.RetainerName, id ?? previous.RetainerId, known,
+                rise is null || storedGil is not { } closingGil
+                    ? null
+                    : new RetainerLooks(Views.Saturating.Add(previous.Gil!.Value, booked), close.At, closingGil))
+            : null;
+
+        // A sale heard while another computer's visit covers the time is that visit's gil, not this one's.
+        bool SinceLastSeen(DateTimeOffset at) => elsewhere?.Looked != true
+            ? at >= previous.LastSeen
+            : at > elsewhere.Open[^1].From || elsewhere.Open.Any(gap => gap.Holds(at, settings.TransferWindow, TimeSpan.Zero));
 
         var originalRise = rise;
         var singleGone = gone.Count == 1;
@@ -663,13 +711,20 @@ public sealed class RetainerSaleInventoryInference
                     && e.ItemId is not null
                     && e.Notes.Contains(LedgerNote.FromGameMessage)
                     && !e.Notes.Contains(LedgerNote.InventoryConfirmed)
-                    && e.At >= previous.LastSeen && e.At <= close.At + settings.RetainerVisitGap)
+                    && !e.Notes.Contains(LedgerNote.RetainerGilCounted) && !_accountedFor.Contains(e.Id)
+                    && SinceLastSeen(e.At) && e.At <= close.At + settings.RetainerVisitGap)
                 .OrderBy(e => e.At).ThenBy(e => e.Id).ToList();
             foreach (var message in candidates)
             {
                 var hq = message.Quality == Quality.Hq;
                 var match = gone.FirstOrDefault(g =>
                     g.ItemId == message.ItemId && g.IsHq == hq && (message.Quantity <= 0 || message.Quantity == g.Quantity));
+                // OI-224 (2026-12-28, was: the quantity gone only, so the sale was booked again): a listing that sold and was put up
+                // again smaller, in the same slot, before this visit's listings were read looks partly gone. The message for all it
+                // held is its sale when the retainer gained at least that much.
+                match ??= message.GilDelta is > 0 and var paid && rise >= paid
+                    ? gone.FirstOrDefault(g => g.ItemId == message.ItemId && g.IsHq == hq && message.Quantity == g.Held)
+                    : null;
                 if (match is not null)
                 {
                     gone.Remove(match);
@@ -696,7 +751,7 @@ public sealed class RetainerSaleInventoryInference
                         notes.Remove(LedgerNote.QuantityUnknown);
                     }
 
-                    Revise(message, message with { Quantity = quantity, Notes = notes }, now, working, output, ref skipped);
+                    Revise(message, message with { Quantity = quantity, Notes = notes, Retainer = stamp ?? message.Retainer }, now, working, output, ref skipped);
                 }
                 else if (message.Venue == LedgerVenue.Retainer && message.At <= open.At && StillThere(previous, listed, message) && !message.Notes.Contains(LedgerNote.InventoryMismatch))
                 {
@@ -724,6 +779,30 @@ public sealed class RetainerSaleInventoryInference
         // QA D2 (2026-12-12, was: a checked LINQ Sum, which threw on huge stored quantities even with no rise): saturating.
         var quantityGone = Views.Saturating.SumInt(gone.Select(g => g.Quantity));
         var refused = false;
+        // OI-225 (2026-12-28, was: the whole rise was booked as the gone listings' sale): a rise that is just what they were listed
+        // for once an announced sale nothing has accounted for is taken off holds that sale's gil too.
+        if (gross is { } price && stamp is not null && rise is > 0)
+        {
+            var announced = Unplaced(SinceLastSeen, close.At, settings, working)
+                .Where(e => !ListedElsewhere(previous, e)).OrderBy(e => e.At).ThenBy(e => e.Id).ToList();
+            foreach (var i in RetainerSalePlausibility.Inside(price, quantityGone, rise.Value, announced.Select(e => e.GilDelta!.Value).ToList()))
+            {
+                rise -= announced[i].GilDelta!.Value;
+                CountIn(announced[i], stamp, now, working, output, ref skipped);
+            }
+
+            residual = rise;
+        }
+
+        // 2026-12-28 (sync): what is gone since this computer's own look may have sold before the other computer's, which then
+        // counted its gil. The listings are only believed when the rise is just what their prices pay out.
+        if (elsewhere?.Looked == true && gone.Count > 0 && rise is > 0
+            && !(gross is { } asked && RetainerSalePlausibility.FitsAfterTax(asked, quantityGone, rise.Value)))
+        {
+            gone.Clear();
+            gross = null;
+        }
+
         if (gross is { } listedFor && rise is { } received && !RetainerSalePlausibility.Fits(listedFor, quantityGone, received))
         {
             refusals.Add(new RetainerSaleRefusal(previous.RetainerKey, received, listedFor, quantityGone, open.At));
@@ -731,7 +810,11 @@ public sealed class RetainerSaleInventoryInference
         }
         else if (gone.Count > 0 && rise is > 0)
         {
-            output.Add(NewSale(character, gone, rise.Value, open.At, now));
+            // 2026-12-28 (was: always one sale, a bundle when several items were gone): a rise that is just what the listed
+            // prices pay out after market tax is split into one sale per item. The split adds up to the rise.
+            output.AddRange(gross is { } listedGross && RetainerSalePlausibility.FitsAfterTax(listedGross, quantityGone, rise.Value)
+                ? SalesPerItem(character, gone, previous.Prices!, rise.Value, open.At, now, stamp)
+                : new[] { NewSale(character, gone, rise.Value, open.At, now, stamp is null ? null : stamp with { Listed = gross }) });
             residual = 0;
             if (!identified)
             {
@@ -750,20 +833,201 @@ public sealed class RetainerSaleInventoryInference
         if (residual is { } leftover && identified && RetainerIdentity.Has(previous.RetainerName, previous.RetainerId))
         {
             var unexplained = leftover + visit.Moves.Where(m => m.Delta < 0 && !m.Paired).Sum(m => m.Delta);
-            if (unexplained != 0)
+            var left = unexplained;
+            var asSale = true;
+            if (unexplained > 0)
             {
-                // Follow-up 3 (2026-12-12, was: always "Retainer: <name>"): the adjustment a refusal leaves says why.
-                output.Add(NewAdjustment(character, unexplained, refused ? RefusedReason : RetainerReason(name ?? previous.RetainerName, id), open.At, now));
+                (left, asSale) = Explain(unexplained, visit, previous, stamp!, elsewhere?.Looked == true ? elsewhere.Open[^1].From : known, SinceLastSeen, close.At, now, settings, working, output, ref skipped);
+            }
+
+            if (left != 0)
+            {
+                // Follow-up 3 (2026-12-12, was: always "Retainer: <name>"): the entry a refusal leaves says why.
+                // 2026-12-28 (user ruling, was: an Adjustment either way): gil a known retainer gained that nothing here explains
+                // is counted as a sale with no item; a drop stays an untracked change.
+                var reason = refused ? RefusedReason : RetainerReason(name ?? previous.RetainerName, id);
+                output.Add(left > 0 && asSale
+                    ? NewUnseenSale(character, left, reason, open.At, now, stamp)
+                    : NewAdjustment(character, left, reason, open.At, now, stamp));
             }
         }
     }
 
-    /// <summary>The reason an Adjustment carries when the retainer's gil rose and the sale was refused by the price check.</summary>
+    /// <summary>The reason an entry carries when the retainer's gil rose and the sale was refused by the price check.</summary>
     public const string RefusedReason = "Gil rose at a retainer but did not match the listed prices";
+
+    // 2026-12-28: what the ledger already holds of a rise nothing in the visit explained, so no gil is counted twice. First the
+    // whole rise as gil the player handed over (the exact opposite amount left the player's purse since the last look), then the
+    // message sales no visit has accounted for, then the rest as gil handed over. Returns what is left, and false when the
+    // player's side was found but cannot be rewritten, so the rest is not to be counted as a sale.
+    private (long Left, bool AsSale) Explain(
+        long rise, Visit visit, RetainerSnapshot previous, RetainerStamp stamp, DateTimeOffset known, Func<DateTimeOffset, bool> sinceLastSeen, DateTimeOffset closed, DateTimeOffset now,
+        LedgerSettings settings, Dictionary<Guid, LedgerEntry> working, List<LedgerEntry> output, ref int skipped)
+    {
+        if (HandedOver(rise, visit, stamp, known, closed, now, settings, working, output, ref skipped) is { } whole)
+        {
+            return whole ? (0, true) : (rise, false);
+        }
+
+        var left = rise;
+        var messages = Unplaced(sinceLastSeen, closed, settings, working)
+            .OrderByDescending(e => previous.Listings.Any(l => l.ItemId == e.ItemId && l.IsHq == (e.Quality == Quality.Hq)))
+            .ThenBy(e => e.At).ThenBy(e => e.Id).ToList();
+        foreach (var message in messages.Where(m => m.GilDelta <= left))
+        {
+            left -= message.GilDelta!.Value;
+            CountIn(message, stamp, now, working, output, ref skipped);
+        }
+
+        if (left == 0 || left == rise)
+        {
+            return (left, true);
+        }
+
+        return HandedOver(left, visit, stamp, known, closed, now, settings, working, output, ref skipped) switch
+        {
+            true => (0, true),
+            false => (left, false),
+            null => (left, true),
+        };
+    }
+
+    // The announced sales no visit has accounted for yet that may have been paid out at this one.
+    private IEnumerable<LedgerEntry> Unplaced(
+        Func<DateTimeOffset, bool> sinceLastSeen, DateTimeOffset closed, LedgerSettings settings, Dictionary<Guid, LedgerEntry> working) =>
+        working.Values.Where(e => e.Kind == LedgerKind.Sale && !e.Deleted
+            && e.Venue is LedgerVenue.Retainer or LedgerVenue.Mannequin
+            && e.GilDelta is > 0
+            && e.Notes.Contains(LedgerNote.FromGameMessage)
+            && !e.Notes.Contains(LedgerNote.InventoryConfirmed) && !e.Notes.Contains(LedgerNote.RetainerGilCounted)
+            && !_accountedFor.Contains(e.Id)
+            && sinceLastSeen(e.At) && e.At <= closed + settings.RetainerVisitGap);
+
+    // Marks an announced sale as part of this retainer's rise.
+    private void CountIn(LedgerEntry message, RetainerStamp stamp, DateTimeOffset now, Dictionary<Guid, LedgerEntry> working, List<LedgerEntry> output, ref int skipped)
+    {
+        _accountedFor.Add(message.Id);
+        Revise(message, message with { Notes = message.Notes.Append(LedgerNote.RetainerGilCounted).ToList(), Retainer = stamp }, now, working, output, ref skipped);
+    }
+
+    // Whether another retainer was last seen with the item an announced sale names up for sale.
+    private bool ListedElsewhere(RetainerSnapshot here, LedgerEntry announced) => _snapshots.Any(s =>
+        s.RetainerKey != here.RetainerKey && s.Listings.Any(l => l.ItemId == announced.ItemId && l.IsHq == (announced.Quality == Quality.Hq)));
+
+    // Finds where exactly this much gil left the player since the retainer's gil was last known: a change the tracker still
+    // holds, a transfer known only from its message, or an untracked change (made at login, when the gil had moved on another
+    // computer, or at the bell), which becomes the transfer it was. True when found, null when not, and false when the only one
+    // is an untracked change the user edited, which stays as it is.
+    private bool? HandedOver(
+        long amount, Visit visit, RetainerStamp stamp, DateTimeOffset known, DateTimeOffset closed, DateTimeOffset now,
+        LedgerSettings settings, Dictionary<Guid, LedgerEntry> working, List<LedgerEntry> output, ref int skipped)
+    {
+        var until = closed + settings.TransferWindow;
+        if (_tracker.TakeEntrusted(amount, known, until, stamp, messageOnly: visit.Proceeds))
+        {
+            return true;
+        }
+
+        var opposite = working.Values
+            .Where(e => !e.Deleted && e.GilDelta == -amount && e.At > known && e.At <= until && !_accountedFor.Contains(e.Id))
+            .OrderByDescending(e => e.At).ThenBy(e => e.Id).ToList();
+        // One the visit's own look already paired is that look's gil, not this one's.
+        var transfer = opposite.FirstOrDefault(e => e.Kind == LedgerKind.Transfer && e.LogMessageId is not null
+            && (e.Retainer is null || RetainerIdentity.Same(e.Retainer.Name, e.Retainer.Id, stamp.Name, stamp.Id))
+            && !visit.Moves.Any(m => m.Paired && m.Delta == amount && (m.At - e.At).Duration() <= settings.TransferWindow));
+        if (transfer is not null)
+        {
+            _accountedFor.Add(transfer.Id);
+            if (transfer.Retainer is null)
+            {
+                Revise(transfer, transfer with { Retainer = stamp }, now, working, output, ref skipped);
+            }
+
+            return true;
+        }
+
+        var changes = opposite.Where(e => e.Kind == LedgerKind.Adjustment && e.Venue is null && e.Label == GilLabel.UntrackedChange).ToList();
+        if (changes.FirstOrDefault(e => e.Source == LedgerSource.Auto) is not { } change)
+        {
+            return changes.Count > 0 ? false : null;
+        }
+
+        Revise(
+            change,
+            change with
+            {
+                Kind = LedgerKind.Transfer, Label = null, LabelBasis = null, Reason = "Entrusted to a retainer", Confidence = Confidence.Inferred,
+                Notes = change.Notes.Where(n => n is not (LedgerNote.NeedsReview or LedgerNote.ProbableCause)).ToList(), Retainer = stamp,
+            },
+            now, working, output, ref skipped);
+        return true;
+    }
+
+    // When this computer last knew the retainer's gil.
+    private static DateTimeOffset LastKnown(RetainerSnapshot record) =>
+        record.GilAsOf is { } moved && moved > record.LastSeen ? moved : record.LastSeen;
+
+    // 2026-12-28 (sync): what the ledger holds of this retainer from between this computer's last look and this visit, which only
+    // another computer can have written: its visits, and the gil it handed over or took out. Null when there is nothing. A move this
+    // visit itself saw is not one of them. A visit whose entries were deleted still counts: the gil was dealt with.
+    private Elsewhere? SeenElsewhere(
+        RetainerGap stretch, RetainerSnapshot previous, string? name, ulong? id, Visit visit, LedgerSettings settings, Dictionary<Guid, LedgerEntry> working)
+    {
+        var near = settings.TransferWindow;
+        var until = visit.Observations[0].At - near;
+        var stamped = working.Values
+            .Where(e => e.Retainer is { } r && RetainerIdentity.Same(r.Name, r.Id, name ?? previous.RetainerName, id ?? previous.RetainerId)).ToList();
+        var coverage = new RetainerCoverage(near);
+        var looked = false;
+        foreach (var (since, looks) in stamped.Select(e => (e.Retainer!.Since, e.Retainer.Looks)).Distinct())
+        {
+            if (since is { } start && looks is not null && looks.Seen > stretch.From + near && looks.Seen < until)
+            {
+                coverage.Add(start, looks);
+                looked = true;
+            }
+        }
+
+        var open = coverage.Open(stretch);
+        var handed = stamped.Where(e => e.Kind == LedgerKind.Transfer && !e.Deleted && e.GilDelta is not null && e.Retainer!.Looks is null
+            && e.At < until && open.Any(gap => gap.Holds(e.At, near, near)) && !_accountedFor.Contains(e.Id)
+            && !visit.Moves.Any(m => m.Paired && m.Delta == -e.GilDelta && (m.At - e.At).Duration() <= near)).ToList();
+        if (!looked && handed.Count == 0)
+        {
+            return null;
+        }
+
+        _accountedFor.UnionWith(handed.Select(e => e.Id));
+        var rise = Views.Saturating.Sum(open.Select(gap => gap.Change).Concat(handed.Select(e => e.GilDelta!.Value)));
+        return new Elsewhere(open, rise, looked);
+    }
+
+    // Listings gone since this computer's look whose sale the other computer already booked are not sold again.
+    private static void TakeOffSoldElsewhere(
+        List<Gone> gone, DateTimeOffset known, DateTimeOffset opened, string? name, ulong? id, Dictionary<Guid, LedgerEntry> working)
+    {
+        var sold = working.Values
+            .Where(e => e.Kind == LedgerKind.Sale && !e.Deleted && e.Retainer is { Looks: { } l } r && l.Seen > known && l.Seen < opened
+                && RetainerIdentity.Same(r.Name, r.Id, name, id))
+            .OrderBy(e => e.At).ThenBy(e => e.Id)
+            .SelectMany(e => e.ItemId is { } item ? new[] { new ItemLine(item, e.Quality ?? Quality.Nq, e.Quantity) } : e.Components);
+        foreach (var line in sold)
+        {
+            var left = line.Quantity;
+            foreach (var listing in gone.Where(g => g.ItemId == line.ItemId && g.IsHq == (line.Quality == Quality.Hq)).ToList())
+            {
+                if (listing.Quantity <= left)
+                {
+                    left -= listing.Quantity;
+                    gone.Remove(listing);
+                }
+            }
+        }
+    }
 
     private static string RetainerReason(string? name, ulong? id) => "Retainer: " + (string.IsNullOrWhiteSpace(name) ? "#" + id : name);
 
-    private LedgerEntry NewAdjustment(CharacterKey character, long gil, string reason, DateTimeOffset at, DateTimeOffset now) =>
+    private LedgerEntry NewAdjustment(CharacterKey character, long gil, string reason, DateTimeOffset at, DateTimeOffset now, RetainerStamp? stamp) =>
         new(
             _newId(), 1, character, at, LedgerKind.Adjustment,
             ItemId: null, Quality: null, Quantity: 0, UnitPrice: null, Tax: null, GilDelta: gil,
@@ -771,9 +1035,37 @@ public sealed class RetainerSaleInventoryInference
             GilLabel.UntrackedChange, LabelBasis: null, LogMessageId: null,
             Reason: reason,
             new[] { LedgerNote.NeedsReview }, Array.Empty<ItemLine>(),
-            GroupId: null, Array.Empty<LedgerLink>(), Deleted: false, RecordedAt: now);
+            GroupId: null, Array.Empty<LedgerLink>(), Deleted: false, RecordedAt: now, Retainer: stamp);
 
-    private LedgerEntry NewSale(CharacterKey character, List<Gone> gone, long rise, DateTimeOffset at, DateTimeOffset now)
+    private LedgerEntry NewUnseenSale(CharacterKey character, long gil, string reason, DateTimeOffset at, DateTimeOffset now, RetainerStamp? stamp) =>
+        new(
+            _newId(), 1, character, at, LedgerKind.Sale,
+            ItemId: null, Quality: null, Quantity: 0, UnitPrice: null, Tax: null, GilDelta: gil,
+            LedgerSource.Auto, Confidence.Inferred, LedgerVenue.Retainer,
+            Label: null, LabelBasis: null, LogMessageId: null, Reason: reason,
+            new[] { LedgerNote.UnseenPlay }, Array.Empty<ItemLine>(),
+            GroupId: null, Array.Empty<LedgerLink>(), Deleted: false, RecordedAt: now, Retainer: stamp);
+
+    // One sale per item and quality, each with its share of the gil. The unit price is the listed one, before tax, as on a
+    // message sale (for one item listed at several prices their average, rounded down); the tax is what its listings asked for
+    // beyond its share.
+    private List<LedgerEntry> SalesPerItem(
+        CharacterKey character, List<Gone> gone, IReadOnlyDictionary<uint, long> prices, long rise, DateTimeOffset at, DateTimeOffset now, RetainerStamp? stamp)
+    {
+        var items = gone.GroupBy(g => (g.ItemId, g.IsHq))
+            .Select(g => (g.Key, Quantity: Views.Saturating.SumInt(g.Select(x => x.Quantity)), Gross: g.Sum(x => prices[x.Slot] * x.Quantity)))
+            .ToList();
+        var shares = RetainerSalePlausibility.Shares(items.Select(i => i.Gross).ToList(), rise);
+        return items.Select((item, i) => new LedgerEntry(
+            _newId(), 1, character, at, LedgerKind.Sale,
+            item.Key.ItemId, item.Key.IsHq ? Quality.Hq : Quality.Nq, item.Quantity,
+            UnitPrice: item.Gross / item.Quantity, Tax: item.Gross - shares[i], GilDelta: shares[i],
+            LedgerSource.Auto, Confidence.Inferred, LedgerVenue.Retainer,
+            Label: null, LabelBasis: null, LogMessageId: null, Reason: null, Array.Empty<LedgerNote>(), Array.Empty<ItemLine>(),
+            GroupId: null, Array.Empty<LedgerLink>(), Deleted: false, RecordedAt: now, Retainer: stamp)).ToList();
+    }
+
+    private LedgerEntry NewSale(CharacterKey character, List<Gone> gone, long rise, DateTimeOffset at, DateTimeOffset now, RetainerStamp? stamp)
     {
         // Several listings of one item and quality are one sale of the summed quantity, not a "sold together" bundle.
         var first = gone[0];
@@ -790,7 +1082,7 @@ public sealed class RetainerSaleInventoryInference
             Label: null, LabelBasis: null, LogMessageId: null, Reason: null,
             single ? Array.Empty<LedgerNote>() : new[] { LedgerNote.SoldTogether },
             single ? Array.Empty<ItemLine>() : gone.Select(g => new ItemLine(g.ItemId, g.IsHq ? Quality.Hq : Quality.Nq, g.Quantity)).ToList(),
-            GroupId: null, Array.Empty<LedgerLink>(), Deleted: false, RecordedAt: now);
+            GroupId: null, Array.Empty<LedgerLink>(), Deleted: false, RecordedAt: now, Retainer: stamp);
     }
 
     // An automatic revision is never applied to an entry whose latest revision is user-made.
@@ -825,7 +1117,7 @@ public sealed class RetainerSaleInventoryInference
             var sold = now is null ? listing.Quantity : listing.Quantity - now.Quantity;
             if (sold > 0)
             {
-                gone.Add(new Gone(listing.Slot, listing.ItemId, listing.IsHq, sold));
+                gone.Add(new Gone(listing.Slot, listing.ItemId, listing.IsHq, sold, listing.Quantity));
             }
         }
 
@@ -976,7 +1268,12 @@ public sealed class RetainerSaleInventoryInference
         return (name, id);
     }
 
-    private sealed record Gone(uint Slot, uint ItemId, bool IsHq, int Quantity);
+    // What is left for a visit to account for once another computer's bookings are taken off: the stretches of time nothing covers
+    // yet, what the gil rose in them beyond the transfers known there, and whether that computer looked at the retainer at all.
+    private sealed record Elsewhere(IReadOnlyList<RetainerGap> Open, long Rise, bool Looked);
+
+    // Held is how many the listing held when it was last seen; Quantity how many of them are gone.
+    private sealed record Gone(uint Slot, uint ItemId, bool IsHq, int Quantity, int Held);
 
     private sealed class GilMove
     {

@@ -336,7 +336,7 @@ internal static class LedgerWindowText
         LedgerNote.MergedFrom => "merged from another ledger",
         LedgerNote.Unexplained => "unexplained",
         LedgerNote.MessageDemoted => "message row no longer trusted",
-        _ => note.ToString(),
+        _ => EntryKindRules.NoteText(note) ?? note.ToString(),
     };
 
     /// <summary>The notes of an entry as one line.</summary>
@@ -1032,7 +1032,7 @@ public sealed class LedgerWindow : Window
                 time,
                 type,
                 what,
-                e.Label is not null ? LedgerTips.LabelBasisNote(e.LabelBasis) : string.Empty,
+                e.Label is not null ? LedgerTips.LabelBasisNote(e.LabelBasis) : suffix is not null && e.Kind == LedgerKind.Sale ? LedgerTips.UnseenPlaySale : string.Empty,
                 LedgerWindowText.SignedGil(e.GilDelta),
                 venue,
                 statusText,
@@ -1420,7 +1420,7 @@ public sealed class LedgerWindow : Window
         if (view.Together.Count > 0)
         {
             ImGui.Spacing();
-            ImGui.TextUnformatted("Bought or sold together (the gil cannot be split per item)");
+            ImGui.TextUnformatted("Bought or sold together, or with no item known (the gil cannot be split per item)");
             Tip.Last(LedgerTips.TogetherHeading);
             foreach (var t in view.Together)
             {
@@ -1428,11 +1428,11 @@ public sealed class LedgerWindow : Window
                 var space = ImGui.GetContentRegionAvail().X;
                 ImGui.TextUnformatted(LedgerWindowText.LocalTime(t.At) + "  " + LedgerWindowText.Kind(t.Kind) + "  "
                     + (t.Inferred ? LedgerWindowText.InferredMarker : string.Empty) + LedgerWindowText.SignedGil(t.GilDelta)
-                    + "  " + (items.Length == 0 ? "-" : items));
+                    + "  " + (items.Length > 0 ? items : t.Unseen ? EntryKindRules.NoteText(LedgerNote.UnseenPlay) : "-"));
                 if (ImGui.IsItemHovered())
                 {
                     var whole = CutOff(space) ? string.Join("\n", t.Items.Select(i => LedgerWindowText.ItemLineText(_names, i))) : string.Empty;
-                    var note = t.Inferred ? LedgerTips.InferredEntry : string.Empty;
+                    var note = t.Unseen ? LedgerTips.UnseenPlaySale : t.Inferred ? LedgerTips.InferredEntry : string.Empty;
                     Tip.Show(whole.Length > 0 && note.Length > 0 ? whole + "\n" + note : whole + note);
                 }
             }

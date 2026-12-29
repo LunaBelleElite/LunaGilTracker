@@ -71,4 +71,16 @@ public enum LedgerNote : byte
 
     /// <summary>The game message row was verified before, and this entry's message disagreed with the gil change, so the row was demoted.</summary>
     MessageDemoted,
+
+    /// <summary>
+    /// A retainer's gil had risen since this computer last looked and nothing recorded here explains it, so it is counted as a
+    /// sale with no item: sales made while playing on another computer, or for a price too far from the listed one (2026-12-28).
+    /// </summary>
+    UnseenPlay,
+
+    /// <summary>
+    /// A message sale whose gil was found in a retainer's unexplained rise and taken off it, without its listing being seen to
+    /// go (2026-12-28). It accounts for one rise only and is not matched again.
+    /// </summary>
+    RetainerGilCounted,
 }

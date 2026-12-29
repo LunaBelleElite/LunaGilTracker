@@ -22,7 +22,8 @@ internal static class RevisionContent
         && a.GilDelta == b.GilDelta && a.Source == b.Source && a.Confidence == b.Confidence && a.Venue == b.Venue
         && a.Label == b.Label && a.LabelBasis == b.LabelBasis && a.LogMessageId == b.LogMessageId
         && ReasonKey(a.Reason) == ReasonKey(b.Reason) && a.Notes.SequenceEqual(b.Notes) && a.Components.SequenceEqual(b.Components)
-        && a.GroupId == b.GroupId && a.Links.SequenceEqual(b.Links) && a.Deleted == b.Deleted && a.GilAt == b.GilAt;
+        && a.GroupId == b.GroupId && a.Links.SequenceEqual(b.Links) && a.Deleted == b.Deleted && a.GilAt == b.GilAt
+        && a.Retainer == b.Retainer;
 
     private static string? ReasonKey(string? reason)
     {

@@ -21,13 +21,16 @@ public enum RetainerVisitOutcome
     DroppedSameGilNoOverlap,
 }
 
-/// <summary>One processed visit part, as the diagnostic log reports it. Counts only: no name, id, gil or item.</summary>
+/// <summary>One processed visit part, as the diagnostic log reports it. Numbers only: no name, id or item.</summary>
 /// <param name="Looks">How many looks the part held.</param>
 /// <param name="Outcome">What became of it.</param>
 /// <param name="Records">How many retainer records were stored after it was processed.</param>
 /// <param name="SalesRefused">How many inferred sales were not recorded because the gil did not fit the gone listings' prices
 /// (fix stack 2b, 2026-12-12).</param>
-public sealed record RetainerPartReport(int Looks, RetainerVisitOutcome Outcome, int Records, int SalesRefused = 0);
+/// <param name="GilBefore">The retainer's stored gil before this part, or null when unknown (first look, or nothing stored).</param>
+/// <param name="GilAfter">The gil stored for the retainer by this part, or null when unknown.</param>
+public sealed record RetainerPartReport(
+    int Looks, RetainerVisitOutcome Outcome, int Records, int SalesRefused = 0, long? GilBefore = null, long? GilAfter = null);
 
 /// <summary>What a single look could say about which retainer it was.</summary>
 public enum RetainerLookIdentity
@@ -59,8 +62,8 @@ public enum RetainerLookNote
 }
 
 /// <summary>
-/// Formats the two diagnostic lines about retainer looks and visits. The inputs are enums, booleans and counts only, so a
-/// line can never carry a retainer name, an id, a gil amount or an item.
+/// Formats the two diagnostic lines about retainer looks and visits. The inputs are enums, booleans and numbers only, so a
+/// line can never carry a retainer name, an id or an item. The only gil is the retainer's, on the visit line.
 /// </summary>
 public static class RetainerDiagnostics
 {
@@ -123,6 +126,10 @@ public static class RetainerDiagnostics
             _ => throw new ArgumentOutOfRangeException(nameof(part)),
         })
         + " records=" + part.Records.ToString(CultureInfo.InvariantCulture)
-        // Fix stack 2b (2026-12-12): written only when a sale was refused, so every earlier line keeps its exact form.
-        + (part.SalesRefused > 0 ? " sales-refused=" + part.SalesRefused.ToString(CultureInfo.InvariantCulture) : string.Empty);
+        // Fix stack 2b (2026-12-12): written only when a sale was refused.
+        + (part.SalesRefused > 0 ? " sales-refused=" + part.SalesRefused.ToString(CultureInfo.InvariantCulture) : string.Empty)
+        + " gil-before=" + Gil(part.GilBefore)
+        + " gil-after=" + Gil(part.GilAfter);
+
+    private static string Gil(long? gil) => gil?.ToString(CultureInfo.InvariantCulture) ?? "unknown";
 }
